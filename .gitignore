@@ -22,3 +22,6 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+# runtime files
+wallet_worker.log
+wallet_worker.lock

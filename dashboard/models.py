@@ -109,3 +109,33 @@ class ApiCredential(models.Model):
 
     def __str__(self):
         return f"{self.get_provider_display()} - {self.label}"
+
+
+class RunnerState(models.Model):
+    """Single-row control state for the background checker process."""
+
+    id = models.PositiveSmallIntegerField(default=1, primary_key=True)
+    is_running = models.BooleanField(default=False)
+    interval_seconds = models.PositiveIntegerField(default=900)
+    pid = models.PositiveIntegerField(null=True, blank=True)
+    last_started = models.DateTimeField(null=True, blank=True)
+    last_heartbeat = models.DateTimeField(null=True, blank=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_status = models.CharField(max_length=200, blank=True)
+    wallets_checked = models.PositiveIntegerField(default=0)
+    wallets_funded = models.PositiveIntegerField(default=0)
+    wallets_with_errors = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "checker runner state"
+        verbose_name_plural = "checker runner state"
+
+    def __str__(self):
+        return "Checker runner"
+
+    @classmethod
+    def get(cls):
+        state, _ = cls.objects.get_or_create(pk=1)
+        return state

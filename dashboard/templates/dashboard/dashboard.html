@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}Wallet Dashboard{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="status-row">
+    <div>
+      <h1>Automatic checking</h1>
+      <div class="pill-row" style="margin-top:6px">
+        <span class="pill {% if runner_alive %}ok{% elif state.is_running %}warn{% else %}muted{% endif %}">
+          {% if runner_alive %}Running{% elif state.is_running %}Starting...{% else %}Stopped{% endif %}
+        </span>
+        <span class="muted tiny">Every {{ state.interval_seconds }} seconds</span>
+        {% if state.pid %}<span class="muted tiny">PID {{ state.pid }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="toolbar">
+      <form method="post" action="{% url 'dashboard:start' %}" class="inline">
+        {% csrf_token %}
+        <button type="submit" class="primary" {% if runner_alive %}disabled{% endif %}>Start checking</button>
+      </form>
+      <form method="post" action="{% url 'dashboard:stop' %}" class="inline">
+        {% csrf_token %}
+        <button type="submit" class="danger" {% if not runner_alive %}disabled{% endif %}>Stop checking</button>
+      </form>
+      <a class="button" href="{% url 'dashboard:generate' %}">Generate 1-5 test seeds</a>
+    </div>
+  </div>
+
+  <div class="grid cols-4" style="margin-top:14px">
+    <div class="stat">
+      <div class="label">Last run</div>
+      <div class="value" style="font-size:16px">
+        {% if state.last_run_at %}{{ state.last_run_at|date:"Y-m-d H:i" }}{% else %}—{% endif %}
+      </div>
+      <div class="sub">{{ state.last_run_status|default:"No run yet" }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Last heartbeat</div>
+      <div class="value" style="font-size:16px">
+        {% if state.last_heartbeat %}{{ state.last_heartbeat|date:"Y-m-d H:i" }}{% else %}—{% endif %}
+      </div>
+      <div class="sub">
+        {% if heartbeat_age %}{{ heartbeat_age }} seconds ago{% else %}no heartbeat yet{% endif %}
+      </div>
+    </div>
+    <div class="stat">
+      <div class="label">Wallets checked</div>
+      <div class="value">{{ state.wallets_checked }}</div>
+      <div class="sub">{{ state.wallets_funded }} funded / {{ state.wallets_with_errors }} with errors</div>
+    </div>
+    <div class="stat">
+      <div class="label">Dashboard total</div>
+      <div class="value" style="font-size:20px">{{ grand_total_display }}</div>
+      <div class="sub">Sum of priced balances across all wallets</div>
+    </div>
+  </div>
+
+  {% if heartbeat_stale %}
+    <div class="warning" style="margin-top:14px">
+      The runner has not sent a heartbeat recently. It may be stuck or the process may have died.
+      Press Stop, then Start.
+    </div>
+  {% endif %}
+</div>
+
+<div class="grid cols-4">
+  <div class="card stat">
+    <div class="label">Wallets</div>
+    <div class="value">{{ total_wallets }}</div>
+    <div class="sub">{{ funded_count }} with a positive total</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Never checked</div>
+    <div class="value">{{ never_count }}</div>
+    <div class="sub">No successful check yet</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Test wallets</div>
+    <div class="value">{{ test_count }}</div>
+    <div class="sub">Generated test phrases</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Generation default</div>
+    <div class="value">{{ generation_limit }}</div>
+    <div class="sub">Form accepts 1 to {{ max_generation }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Wallets and holdings</h2>
+  <p class="muted tiny" style="margin:0 0 12px">
+    Each row is one seed phrase. Holdings combine every address and chain for that seed.
+    Seeds are hidden until you press Reveal seed.
+  </p>
+
+  {% if rows %}
+    <div class="table-wrap">
+      <table class="wallets">
+        <thead>
+          <tr>
+            <th>Wallet</th>
+            <th>Status</th>
+            <th>Last checked</th>
+            <th class="num">Total USD</th>
+            <th>Holdings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr>
+              <td>
+                <div class="label">{{ row.wallet.label }}</div>
+                <div class="pill-row" style="margin-top:4px">
+                  {% if row.wallet.is_test %}<span class="pill warn">Test</span>{% endif %}
+                  <span class="hash">{{ row.seed_hash_short }}</span>
+                  <a href="{% url 'dashboard:reveal' row.wallet.id %}">Reveal seed</a>
+                </div>
+              </td>
+              <td>
+                <span class="pill {{ row.status_class }}">{{ row.status_label }}</span>
+                {% if row.error_count %}
+                  <div class="tiny error-text">{{ row.error_count }} check error(s)</div>
+                {% endif %}
+                {% if row.missing_price %}
+                  <div class="tiny warn">{{ row.missing_price }} missing price(s)</div>
+                {% endif %}
+              </td>
+              <td>{{ row.last_checked_display }}</td>
+              <td class="num">{{ row.total_usd_display }}</td>
+              <td>
+                <div class="holdings">
+                  {% for h in row.holdings %}
+                    <div class="holding">
+                      <span class="chain">{{ h.chain }}</span>
+                      <span class="asset">{{ h.asset_display }}</span>
+                      <span class="amt">{{ h.display_amount }}</span>
+                      <span class="usd">{{ h.usd_display }}</span>
+                    </div>
+                  {% empty %}
+                    {% if row.zero_count %}
+                      <span class="muted tiny">All checked positions are zero.</span>
+                    {% else %}
+                      <span class="muted tiny">No valid balance rows yet.</span>
+                    {% endif %}
+                  {% endfor %}
+                  {% if row.zero_count %}
+                    <details>
+                      <summary>{{ row.zero_count }} zero-balance position(s)</summary>
+                      <div class="zero-list">
+                        {% for h in row.zero_holdings %}
+                          <div class="holding tiny">
+                            <span class="chain">{{ h.chain }}</span>
+                            <span class="asset">{{ h.asset_display }}</span>
+                            <span class="amt">{{ h.display_amount }}</span>
+                            <span class="usd">{{ h.usd_display }}</span>
+                          </div>
+                        {% endfor %}
+                      </div>
+                    </details>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty">
+      No wallets yet. Import your CSV from the command line, or generate a few test wallets.
+    </div>
+  {% endif %}
+
+  {% if page_obj.has_other_pages %}
+    <div class="pagination">
+      {% if page_obj.has_previous %}
+        <a class="button" href="?page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="muted tiny">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="button" href="?page={{ page_obj.next_page_number }}">Next</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

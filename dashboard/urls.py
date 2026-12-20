@@ -1,0 +1,13 @@
+from django.urls import path
+
+from . import views
+
+app_name = "dashboard"
+
+urlpatterns = [
+    path("", views.dashboard_view, name="dashboard"),
+    path("generate/", views.generate_seeds, name="generate"),
+    path("start/", views.start_checking, name="start"),
+    path("stop/", views.stop_checking, name="stop"),
+    path("wallet/<int:pk>/reveal/", views.reveal_seed, name="reveal"),
+]

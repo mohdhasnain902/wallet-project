@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Reveal seed{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Reveal seed phrase</h1>
+
+  {% if confirmed %}
+    <div class="warning">
+      Anyone who sees this phrase can spend the funds. Do not screenshot it, paste it into chat,
+      or store it in a public place. Close this page when you are done.
+    </div>
+    <textarea class="seed" readonly>{{ seed }}</textarea>
+    <div class="toolbar">
+      <button type="button" onclick="navigator.clipboard.writeText(this.previousElementSibling.value)">Copy seed</button>
+      <a class="button" href="{% url 'dashboard:dashboard' %}">Back to dashboard</a>
+    </div>
+  {% else %}
+    <p class="muted">
+      This will show the encrypted seed for {{ wallet.label }} in plaintext.
+      You must confirm the button below to display it.
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="confirm" value="1">
+      <button type="submit" class="danger">Reveal seed phrase</button>
+    </form>
+    <p style="margin-top:14px"><a href="{% url 'dashboard:dashboard' %}">Cancel</a></p>
+  {% endif %}
+</div>
+{% endblock %}

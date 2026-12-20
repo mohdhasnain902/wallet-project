@@ -109,8 +109,15 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "/admin/login/"
-LOGIN_REDIRECT_URL = "/admin/"
+LOGIN_REDIRECT_URL = "/dashboard/"
 LOGOUT_REDIRECT_URL = "/admin/login/"
+
+# Seed generation: the form is limited to 1-5. This setting sets the default.
+SEED_GENERATION_LIMIT = max(1, min(5, int(os.environ.get("SEED_GENERATION_LIMIT", "5"))))
+# The background worker skips generated/test wallets by default. The generation
+# view checks them immediately. Set to 1 to include them in automatic runs.
+CHECK_TEST_WALLETS = os.environ.get("CHECK_TEST_WALLETS", "0") == "1"
+AUTO_CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("AUTO_CHECK_INTERVAL_SECONDS", "900")))
 
 # Local HTTP development. If you put this behind HTTPS, set these to True.
 SESSION_COOKIE_SECURE = False

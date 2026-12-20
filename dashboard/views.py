@@ -1,3 +1,390 @@
-from django.shortcuts import render
+import os
+import signal
+import subprocess
+import sys
+import time
+from decimal import Decimal
+from pathlib import Path
 
-# Create your views here.
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required, user_passes_test
+from django.core.paginator import Paginator
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+
+from .checking import Checker
+from .derivation import derive_addresses
+from .models import Balance, RunnerState, Wallet, WalletAddress
+from .seed_crypto import decrypt_seed, encrypt_seed, generate_seed, seed_hash
+
+staff_required = user_passes_test(
+    lambda user: user.is_staff,
+    login_url="/admin/login/",
+)
+
+
+def _pid_alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+NATIVE_SYMBOLS = {
+    "ethereum": "ETH",
+    "bsc": "BNB",
+    "polygon": "POL",
+    "arbitrum": "ETH",
+    "optimism": "ETH",
+    "base": "ETH",
+    "avalanche": "AVAX",
+    "gnosis": "GLMR",
+    "ronin": "RON",
+    "fantom": "FTM",
+}
+
+
+def _status_label(status):
+    return {
+        "funded": "Funded",
+        "empty": "Empty",
+        "partial": "Partial",
+        "never": "Not checked",
+        "error": "Error",
+    }.get(status, status.replace("_", " ").title())
+
+
+def _status_class(status):
+    return {
+        "funded": "ok",
+        "empty": "muted",
+        "partial": "warn",
+        "never": "muted",
+        "error": "error",
+    }.get(status, "muted")
+
+
+def _display_amount(amount, asset):
+    if amount is None:
+        return "-"
+    asset = (asset or "").upper()
+    if asset in {"USDT", "USDC", "USDT.e", "USDC.e"}:
+        decimals = 2
+    elif asset in {"BTC", "BTCB", "WBTC", "RBTC"}:
+        decimals = 8
+    elif asset in {"ETH", "MATIC", "POL", "AVAX", "GLMR", "RON", "FTM"}:
+        decimals = 6
+    elif asset == "TRX":
+        decimals = 3
+    elif asset == "SOL":
+        decimals = 4
+    else:
+        decimals = 6
+    text = f"{amount:,.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _build_rows():
+    wallets = list(Wallet.objects.all().order_by("-created_at"))
+    rows = []
+    for wallet in wallets:
+        balances = list(
+            Balance.objects.filter(wallet_address__wallet=wallet).select_related(
+                "wallet_address"
+            )
+        )
+        grouped = {}
+        error_count = 0
+        for balance in balances:
+            if balance.amount is None or balance.status == "error":
+                error_count += 1
+                continue
+            key = (balance.chain, balance.asset)
+            item = grouped.get(key)
+            if item is None:
+                item = {
+                    "chain": balance.chain,
+                    "asset": balance.asset,
+                    "asset_display": (
+                        NATIVE_SYMBOLS.get(balance.chain, balance.asset)
+                        if balance.asset == "native"
+                        else balance.asset
+                    ),
+                    "amount": Decimal("0"),
+                    "usd": Decimal("0"),
+                    "has_price": False,
+                    "status": balance.status,
+                    "addresses": 0,
+                }
+                grouped[key] = item
+            item["amount"] += balance.amount
+            if balance.usd is not None:
+                item["usd"] += balance.usd
+                item["has_price"] = True
+            item["addresses"] += 1
+            if balance.status != "ok":
+                item["status"] = balance.status
+
+        holdings = list(grouped.values())
+        for item in holdings:
+            item["display_amount"] = _display_amount(item["amount"], item["asset"])
+            item["usd_display"] = (
+                f"${item['usd']:,.2f}" if item["has_price"] else "—"
+            )
+        holdings.sort(
+            key=lambda item: (
+                not item["has_price"],
+                -item["usd"],
+                -item["amount"],
+                item["chain"],
+                item["asset"],
+            )
+        )
+        nonzero = [item for item in holdings if item["amount"] > 0]
+        zeros = [item for item in holdings if item["amount"] == 0]
+        missing_price = sum(
+            1
+            for item in holdings
+            if item["amount"] > 0 and not item["has_price"]
+        )
+        total_usd = sum((item["usd"] for item in holdings if item["has_price"]), Decimal("0"))
+
+        rows.append(
+            {
+                "wallet": wallet,
+                "status_label": _status_label(wallet.last_check_status),
+                "status_class": _status_class(wallet.last_check_status),
+                "last_checked_display": (
+                    wallet.last_checked_at.strftime("%Y-%m-%d %H:%M UTC")
+                    if wallet.last_checked_at
+                    else "—"
+                ),
+                "total_usd": total_usd,
+                "total_usd_display": f"${total_usd:,.2f}",
+                "holdings": nonzero,
+                "zero_holdings": zeros,
+                "zero_count": len(zeros),
+                "error_count": error_count,
+                "missing_price": missing_price,
+                "seed_hash_short": wallet.seed_hash[:10] if wallet.seed_hash else "—",
+            }
+        )
+
+    rows.sort(
+        key=lambda row: (
+            -(row["total_usd"] > 0),
+            -row["total_usd"],
+            row["wallet"].label.lower(),
+        )
+    )
+    return rows
+
+
+@staff_required
+def dashboard_view(request):
+    state = RunnerState.get()
+    all_rows = _build_rows()
+    paginator = Paginator(all_rows, 50)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    funded_count = sum(1 for row in all_rows if row["total_usd"] > 0)
+    never_count = sum(
+        1
+        for row in all_rows
+        if row["wallet"].last_check_status == "never"
+    )
+    grand_total = sum((row["total_usd"] for row in all_rows), Decimal("0"))
+
+    heartbeat_age = None
+    if state.last_heartbeat:
+        heartbeat_age = int(
+            (timezone.now() - state.last_heartbeat).total_seconds()
+        )
+    runner_alive = state.is_running and _pid_alive(state.pid)
+    heartbeat_stale = (
+        runner_alive
+        and heartbeat_age is not None
+        and heartbeat_age > max(60, state.interval_seconds * 2)
+    )
+
+    context = {
+        "state": state,
+        "runner_alive": runner_alive,
+        "heartbeat_age": heartbeat_age,
+        "heartbeat_stale": heartbeat_stale,
+        "rows": page_obj,
+        "page_obj": page_obj,
+        "total_wallets": len(all_rows),
+        "funded_count": funded_count,
+        "never_count": never_count,
+        "test_count": Wallet.objects.filter(is_test=True).count(),
+        "grand_total": grand_total,
+        "grand_total_display": f"${grand_total:,.2f}",
+        "generation_limit": settings.SEED_GENERATION_LIMIT,
+        "max_generation": 5,
+    }
+    return render(request, "dashboard/dashboard.html", context)
+
+
+@staff_required
+def start_checking(request):
+    state = RunnerState.get()
+    if state.is_running and _pid_alive(state.pid):
+        messages.info(request, "Automatic checking is already running.")
+        return redirect("dashboard:dashboard")
+
+    if state.pid and not _pid_alive(state.pid):
+        state.pid = None
+
+    log_path = Path(settings.BASE_DIR) / "wallet_worker.log"
+    try:
+        with open(log_path, "a", encoding="utf-8") as log_handle:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(Path(settings.BASE_DIR) / "manage.py"),
+                    "wallet_worker",
+                ],
+                cwd=settings.BASE_DIR,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+    except Exception as exc:
+        messages.error(request, f"Could not start the checker: {exc}")
+        return redirect("dashboard:dashboard")
+
+    state.is_running = True
+    state.pid = process.pid
+    state.last_started = timezone.now()
+    state.last_heartbeat = timezone.now()
+    state.last_run_status = "starting"
+    state.save()
+
+    time.sleep(1)
+    if process.poll() is not None:
+        state.is_running = False
+        state.pid = None
+        state.last_run_status = f"exited with code {process.returncode}"
+        state.save()
+        messages.error(
+            request,
+            "The checker exited immediately. See wallet_worker.log for details.",
+        )
+    else:
+        messages.success(request, "Automatic checking started.")
+    return redirect("dashboard:dashboard")
+
+
+@staff_required
+def stop_checking(request):
+    state = RunnerState.get()
+    pid = state.pid
+    if pid and _pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(20):
+            if not _pid_alive(pid):
+                break
+            time.sleep(0.25)
+        if _pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    state.is_running = False
+    state.pid = None
+    state.last_run_status = "stopped"
+    state.save()
+    messages.success(request, "Automatic checking stopped.")
+    return redirect("dashboard:dashboard")
+
+
+@staff_required
+def generate_seeds(request):
+    default_count = settings.SEED_GENERATION_LIMIT
+    if request.method == "POST":
+        try:
+            count = int(request.POST.get("count", ""))
+        except (TypeError, ValueError):
+            count = 0
+        if not 1 <= count <= 5:
+            messages.error(request, "Choose between 1 and 5 seed phrases.")
+            return render(
+                request,
+                "dashboard/generate.html",
+                {"default_count": default_count, "max_count": 5},
+            )
+
+        checker = Checker()
+        checker.fetch_prices()
+        stamp = timezone.now().strftime("%Y%m%d-%H%M%S-%f")
+        created = []
+        for index in range(1, count + 1):
+            phrase = generate_seed(128)
+            wallet = Wallet.objects.create(
+                label=f"GEN-{stamp}-{index:02d}",
+                seed_encrypted=encrypt_seed(phrase),
+                seed_hash=seed_hash(phrase),
+                is_test=True,
+                notes="Generated test wallet",
+            )
+            for derived in derive_addresses(phrase):
+                WalletAddress.objects.get_or_create(
+                    wallet=wallet,
+                    chain=derived.chain,
+                    address=derived.address,
+                    defaults={
+                        "derivation_path": derived.path,
+                        "account_index": derived.account_index,
+                    },
+                )
+            try:
+                checker.check_wallet(wallet)
+            except Exception:
+                wallet.last_check_status = "error"
+                wallet.save(update_fields=["last_check_status"])
+            created.append(wallet)
+
+        messages.success(
+            request,
+            f"Generated and checked {len(created)} test wallet(s). "
+            "Use Reveal seed to view a phrase.",
+        )
+        return redirect("dashboard:dashboard")
+
+    recent = Wallet.objects.filter(is_test=True).order_by("-created_at")[:5]
+    return render(
+        request,
+        "dashboard/generate.html",
+        {
+            "default_count": default_count,
+            "max_count": 5,
+            "recent": recent,
+        },
+    )
+
+
+@staff_required
+def reveal_seed(request, pk):
+    wallet = get_object_or_404(Wallet, pk=pk)
+    seed = ""
+    if request.method == "POST" and request.POST.get("confirm") == "1":
+        if wallet.seed_encrypted:
+            seed = decrypt_seed(wallet.seed_encrypted)
+    response = render(
+        request,
+        "dashboard/reveal.html",
+        {"wallet": wallet, "seed": seed, "confirmed": bool(seed)},
+    )
+    response["Cache-Control"] = "no-store"
+    return response
