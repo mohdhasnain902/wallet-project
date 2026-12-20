@@ -1,0 +1,12 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Reveal seed phrase</h1>
+<p>Wallet: {{ wallet.label }}</p>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="confirm" value="1">
+  <p>Anyone who sees this phrase can take the funds. Make sure the screen is private.</p>
+  <button type="submit">Show seed</button>
+  <a href="{% url 'admin:dashboard_wallet_changelist' %}">Cancel</a>
+</form>
+{% endblock %}

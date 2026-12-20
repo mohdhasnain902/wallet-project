@@ -1,0 +1,123 @@
+from django.contrib import admin
+from django.db.models import Sum
+from django.shortcuts import get_object_or_404, render
+from django.urls import path, reverse
+from django.utils.html import format_html
+
+from .checking import Checker
+from .models import ApiCredential, Balance, Wallet, WalletAddress
+from .seed_crypto import decrypt_seed
+
+
+class WalletAddressInline(admin.TabularInline):
+    model = WalletAddress
+    extra = 0
+    fields = ("chain", "address", "derivation_path", "account_index", "is_primary")
+    readonly = ("address",)
+
+
+@admin.register(Wallet)
+class WalletAdmin(admin.ModelAdmin):
+    list_display = (
+        "label",
+        "seed_hash_short",
+        "is_test",
+        "last_check_status",
+        "last_checked_at",
+        "total_usd",
+        "balances_link",
+        "reveal_link",
+    )
+    search_fields = ("label", "seed_hash", "addresses__address")
+    list_filter = ("is_test", "last_check_status")
+    inlines = [WalletAddressInline]
+    actions = ["check_selected_wallets"]
+
+    def get_urls(self):
+        custom = [
+            path(
+                "<int:object_id>/reveal/",
+                self.admin_site.admin_view(self.reveal_seed),
+                name="dashboard_wallet_reveal",
+            ),
+        ]
+        return custom + super().get_urls()
+
+    def reveal_seed(self, request, object_id):
+        wallet = get_object_or_404(Wallet, pk=object_id)
+        if request.method == "POST" and request.POST.get("confirm"):
+            seed = decrypt_seed(wallet.seed_encrypted) if wallet.seed_encrypted else ""
+            return render(
+                request,
+                "admin/dashboard/reveal.html",
+                {"wallet": wallet, "seed": seed},
+            )
+        return render(
+            request,
+            "admin/dashboard/reveal_confirm.html",
+            {"wallet": wallet},
+        )
+
+    def seed_hash_short(self, obj):
+        return obj.seed_hash[:10] if obj.seed_hash else "-"
+
+    seed_hash_short.short_description = "Seed hash"
+
+    def total_usd(self, obj):
+        total = (
+            Balance.objects.filter(wallet_address__wallet=obj)
+            .exclude(usd=None)
+            .aggregate(total=Sum("usd"))["total"]
+        )
+        return f"${total:,.2f}" if total is not None else "-"
+
+    total_usd.short_description = "Total USD"
+
+    def balances_link(self, obj):
+        url = reverse("admin:dashboard_balance_changelist") + (
+            f"?q={obj.label}"
+        )
+        return format_html('<a href="{}">Balances</a>', url)
+
+    balances_link.short_description = "Balances"
+
+    def reveal_link(self, obj):
+        url = reverse("admin:dashboard_wallet_reveal", args=[obj.pk])
+        return format_html('<a href="{}">Reveal seed</a>', url)
+
+    reveal_link.short_description = "Seed"
+
+    def check_selected_wallets(self, request, queryset):
+        checker = Checker()
+        for wallet in queryset:
+            checker.check_wallet(wallet)
+        self.message_user(
+            request, f"Checked {queryset.count()} wallet(s)."
+        )
+
+    check_selected_wallets.short_description = "Check selected wallets"
+
+
+@admin.register(WalletAddress)
+class WalletAddressAdmin(admin.ModelAdmin):
+    list_display = ("wallet", "chain", "address", "derivation_path", "account_index")
+    search_fields = ("wallet__label", "address", "derivation_path")
+    list_filter = ("chain",)
+
+
+@admin.register(Balance)
+class BalanceAdmin(admin.ModelAdmin):
+    list_display = ("wallet_address", "chain", "asset", "amount", "usd", "status")
+    list_filter = ("chain", "asset", "status")
+    search_fields = ("wallet_address__wallet__label", "asset")
+
+
+@admin.register(ApiCredential)
+class ApiCredentialAdmin(admin.ModelAdmin):
+    list_display = ("provider", "label", "enabled", "priority", "quota_used", "last_used_at", "last_error")
+    list_filter = ("provider", "enabled")
+    search_fields = ("label",)
+    readonly_fields = ("encrypted_key",)
+
+    def has_add_permission(self, request):
+        return True
