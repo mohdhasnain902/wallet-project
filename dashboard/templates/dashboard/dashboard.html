@@ -22,7 +22,14 @@
         {% csrf_token %}
         <button type="submit" class="danger" {% if not runner_alive %}disabled{% endif %}>Stop checking</button>
       </form>
-      <a class="button" href="{% url 'dashboard:generate' %}">Generate 1-5 test seeds</a>
+      <a class="button" href="{% url 'dashboard:generate' %}">Generate 1-5 wallets</a>
+      {% if hidden_count %}
+        {% if include_samples %}
+          <a class="button" href="?">Hide hidden wallets</a>
+        {% else %}
+          <a class="button" href="?include_samples=1">Show hidden wallets</a>
+        {% endif %}
+      {% endif %}
     </div>
   </div>
 
@@ -75,9 +82,9 @@
     <div class="sub">No successful check yet</div>
   </div>
   <div class="card stat">
-    <div class="label">Test wallets</div>
-    <div class="value">{{ test_count }}</div>
-    <div class="sub">Generated test phrases</div>
+    <div class="label">Generated wallets</div>
+    <div class="value">{{ generated_count }}</div>
+    <div class="sub">Created by you</div>
   </div>
   <div class="card stat">
     <div class="label">Generation default</div>
@@ -90,7 +97,7 @@
   <h2>Wallets and holdings</h2>
   <p class="muted tiny" style="margin:0 0 12px">
     Each row is one seed phrase. Holdings combine every address and chain for that seed.
-    Seeds are hidden until you press Reveal seed.
+    Seeds are hidden until you press Reveal seed. Checking is read-only and does not move funds.
   </p>
 
   {% if rows %}
@@ -111,7 +118,6 @@
               <td>
                 <div class="label">{{ row.wallet.label }}</div>
                 <div class="pill-row" style="margin-top:4px">
-                  {% if row.wallet.is_test %}<span class="pill warn">Test</span>{% endif %}
                   <span class="hash">{{ row.seed_hash_short }}</span>
                   <a href="{% url 'dashboard:reveal' row.wallet.id %}">Reveal seed</a>
                 </div>
@@ -167,18 +173,18 @@
     </div>
   {% else %}
     <div class="empty">
-      No wallets yet. Import your CSV from the command line, or generate a few test wallets.
+      No wallets yet. Import your CSV from the command line, or generate a few wallets.
     </div>
   {% endif %}
 
   {% if page_obj.has_other_pages %}
     <div class="pagination">
       {% if page_obj.has_previous %}
-        <a class="button" href="?page={{ page_obj.previous_page_number }}">Previous</a>
+        <a class="button" href="?{{ page_prefix }}page={{ page_obj.previous_page_number }}">Previous</a>
       {% endif %}
       <span class="muted tiny">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
       {% if page_obj.has_next %}
-        <a class="button" href="?page={{ page_obj.next_page_number }}">Next</a>
+        <a class="button" href="?{{ page_prefix }}page={{ page_obj.next_page_number }}">Next</a>
       {% endif %}
     </div>
   {% endif %}

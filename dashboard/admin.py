@@ -21,7 +21,6 @@ class WalletAdmin(admin.ModelAdmin):
     list_display = (
         "label",
         "seed_hash_short",
-        "is_test",
         "last_check_status",
         "last_checked_at",
         "total_usd",
@@ -29,9 +28,10 @@ class WalletAdmin(admin.ModelAdmin):
         "reveal_link",
     )
     search_fields = ("label", "seed_hash", "addresses__address")
-    list_filter = ("is_test", "last_check_status")
+    list_filter = ("last_check_status",)
     inlines = [WalletAddressInline]
     actions = ["check_selected_wallets"]
+    exclude = ("is_test",)
 
     def get_urls(self):
         custom = [

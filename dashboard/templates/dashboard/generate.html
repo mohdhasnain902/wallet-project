@@ -1,15 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Generate test seeds{% endblock %}
+{% block title %}Generate seed phrases{% endblock %}
 {% block content %}
 <div class="card">
-  <h1>Generate test seed phrases</h1>
+  <h1>Generate seed phrases</h1>
   <p class="muted">
-    This creates 12-word BIP39 test wallets from the English wordlist. They are marked Test,
-    encrypted at rest, and checked immediately. The automatic checker skips test wallets by
-    default. Use Reveal seed on the dashboard to view a generated phrase.
+    This creates 12-word BIP39 wallets from the 2048-word English list. They are valid,
+    real wallet seeds. The app derives 13 addresses and checks them against
+    the blockchain. Fresh random wallets are usually empty because nobody has sent funds to
+    them yet. Use Reveal seed on the dashboard to view a generated phrase.
   </p>
   <p class="tiny warn">
-    These are test wallets, not your real funds. The form accepts 1 to 5 phrases.
+    These are real keys. If you copy a phrase, it controls a real wallet; store it carefully.
+    The form accepts 1 to 5 phrases.
+  </p>
+  <p class="tiny muted">
+    Checking is read-only: it reads balances and does not move or spend funds.
   </p>
 
   <form method="post" style="margin-top:14px">
@@ -38,7 +43,6 @@
           <tr>
             <td>
               <div class="label">{{ wallet.label }}</div>
-              {% if wallet.is_test %}<span class="pill warn">Test</span>{% endif %}
             </td>
             <td><span class="pill {% if wallet.last_check_status == 'funded' %}ok{% elif wallet.last_check_status == 'never' %}muted{% else %}warn{% endif %}">
               {{ wallet.last_check_status|default:"never"|title }}

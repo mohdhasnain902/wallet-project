@@ -114,8 +114,8 @@ LOGOUT_REDIRECT_URL = "/admin/login/"
 
 # Seed generation: the form is limited to 1-5. This setting sets the default.
 SEED_GENERATION_LIMIT = max(1, min(5, int(os.environ.get("SEED_GENERATION_LIMIT", "5"))))
-# The background worker skips generated/test wallets by default. The generation
-# view checks them immediately. Set to 1 to include them in automatic runs.
+# The background worker skips sample wallets (is_test=True) by default.
+# Generated wallets are normal wallets and are checked automatically.
 CHECK_TEST_WALLETS = os.environ.get("CHECK_TEST_WALLETS", "0") == "1"
 AUTO_CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("AUTO_CHECK_INTERVAL_SECONDS", "900")))
 

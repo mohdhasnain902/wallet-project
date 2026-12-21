@@ -91,8 +91,10 @@ def _display_amount(amount, asset):
     return text or "0"
 
 
-def _build_rows():
-    wallets = list(Wallet.objects.all().order_by("-created_at"))
+def _build_rows(wallets_qs=None):
+    if wallets_qs is None:
+        wallets_qs = Wallet.objects.all()
+    wallets = list(wallets_qs.order_by("-created_at"))
     rows = []
     for wallet in wallets:
         balances = list(
@@ -190,7 +192,11 @@ def _build_rows():
 @staff_required
 def dashboard_view(request):
     state = RunnerState.get()
-    all_rows = _build_rows()
+    include_samples = request.GET.get("include_samples") == "1"
+    wallets_qs = Wallet.objects.all()
+    if not include_samples:
+        wallets_qs = wallets_qs.filter(is_test=False)
+    all_rows = _build_rows(wallets_qs)
     paginator = Paginator(all_rows, 50)
     page_obj = paginator.get_page(request.GET.get("page"))
 
@@ -224,7 +230,10 @@ def dashboard_view(request):
         "total_wallets": len(all_rows),
         "funded_count": funded_count,
         "never_count": never_count,
-        "test_count": Wallet.objects.filter(is_test=True).count(),
+        "generated_count": Wallet.objects.filter(notes="Generated wallet").count(),
+        "include_samples": include_samples,
+        "hidden_count": Wallet.objects.filter(is_test=True).count(),
+        "page_prefix": "include_samples=1&" if include_samples else "",
         "grand_total": grand_total,
         "grand_total_display": f"${grand_total:,.2f}",
         "generation_limit": settings.SEED_GENERATION_LIMIT,
@@ -335,8 +344,8 @@ def generate_seeds(request):
                 label=f"GEN-{stamp}-{index:02d}",
                 seed_encrypted=encrypt_seed(phrase),
                 seed_hash=seed_hash(phrase),
-                is_test=True,
-                notes="Generated test wallet",
+                is_test=False,
+                notes="Generated wallet",
             )
             for derived in derive_addresses(phrase):
                 WalletAddress.objects.get_or_create(
@@ -357,12 +366,12 @@ def generate_seeds(request):
 
         messages.success(
             request,
-            f"Generated and checked {len(created)} test wallet(s). "
+            f"Generated and checked {len(created)} wallet(s). "
             "Use Reveal seed to view a phrase.",
         )
         return redirect("dashboard:dashboard")
 
-    recent = Wallet.objects.filter(is_test=True).order_by("-created_at")[:5]
+    recent = Wallet.objects.filter(notes="Generated wallet").order_by("-created_at")[:5]
     return render(
         request,
         "dashboard/generate.html",
