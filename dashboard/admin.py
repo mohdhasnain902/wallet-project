@@ -4,7 +4,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
 from django.utils.html import format_html
 
-from .checking import Checker
+from .checking_parallel import check_wallets_with_retry
 from .models import ApiCredential, Balance, Wallet, WalletAddress
 from .seed_crypto import decrypt_seed
 
@@ -88,11 +88,19 @@ class WalletAdmin(admin.ModelAdmin):
     reveal_link.short_description = "Seed"
 
     def check_selected_wallets(self, request, queryset):
-        checker = Checker()
-        for wallet in queryset:
-            checker.check_wallet(wallet)
+        summaries = check_wallets_with_retry(list(queryset))
+        counts = {}
+        for summary in summaries:
+            counts[summary["status"]] = counts.get(summary["status"], 0) + 1
+        completed = counts.get("completed_funded", 0) + counts.get(
+            "completed_empty", 0
+        )
+        failed = counts.get("failed", 0)
+        retrying = counts.get("retry_pending", 0)
         self.message_user(
-            request, f"Checked {queryset.count()} wallet(s)."
+            request,
+            f"Checked {len(summaries)} wallet(s): {completed} completed, "
+            f"{failed} failed, {retrying} retry pending.",
         )
 
     check_selected_wallets.short_description = "Check selected wallets"

@@ -220,7 +220,7 @@ class Checker:
         url = os.getenv(cfg["env"], cfg["rpc"])
         try:
             w3 = Web3(
-                Web3.HTTPProvider(url, request_kwargs={"timeout": (10, 30)})
+                Web3.HTTPProvider(url, request_kwargs={"timeout": (5, 15)})
             )
             w3.eth.block_number
             if cfg.get("poa"):
@@ -250,7 +250,10 @@ class Checker:
     def _check_evm_address(self, wa: WalletAddress, chain: str):
         w3 = self._get_web3(chain)
         if w3 is None:
-            return [self._row(chain, "native", None, "error")]
+            rows = [self._row(chain, "native", None, "error")]
+            for symbol, contract in TOKEN_CONTRACTS.get(chain, []):
+                rows.append(self._row(chain, symbol, None, "error"))
+            return rows
 
         rows = []
         try:
@@ -397,13 +400,21 @@ class Checker:
                     "method": "getTokenAccountsByOwner",
                     "params": [
                         wa.address,
-                        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                        {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
                         {"encoding": "jsonParsed"},
                     ],
                 },
                 timeout=20,
             )
-            accounts = resp.json().get("result", [])
+            if resp.status_code != 200:
+                raise Exception(f"Solana RPC HTTP {resp.status_code}")
+            data = resp.json()
+            if data.get("error"):
+                raise Exception(data["error"].get("message", "Solana RPC error"))
+            result = data.get("result", [])
+            # Some RPC versions return {"context":..., "value":[...]};
+            # others return the account list directly.
+            accounts = result.get("value", []) if isinstance(result, dict) else result
             for account in accounts:
                 info = account["account"]["data"]["parsed"]["info"]
                 token_amount = info.get("tokenAmount", {})

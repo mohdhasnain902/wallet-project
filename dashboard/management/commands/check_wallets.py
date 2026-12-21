@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from dashboard.checking import Checker
+from dashboard.checking_parallel import check_wallets_with_retry
 from dashboard.models import Balance, Wallet
 
 
@@ -19,24 +19,27 @@ class Command(BaseCommand):
         if not options["include_test"]:
             wallets = wallets.filter(is_test=False)
 
-        checker = Checker()
-        checker.fetch_prices()
+        summaries = check_wallets_with_retry(list(wallets))
+        counts = {}
+        for summary in summaries:
+            counts[summary["status"]] = counts.get(summary["status"], 0) + 1
+            self.stdout.write(f"{summary['wallet'].label}: {summary['status']}")
+            if summary["error"]:
+                self.stdout.write(f"  {summary['error']}")
 
-        total = 0
-        funded = 0
-        partial = 0
-        for wallet in wallets:
-            checker.check_wallet(wallet)
-            total += 1
-            if wallet.last_check_status == "funded":
-                funded += 1
-            elif wallet.last_check_status == "partial":
-                partial += 1
-            self.stdout.write(
-                f"{wallet.label}: {wallet.last_check_status}"
-            )
-
+        completed = counts.get("completed_funded", 0) + counts.get(
+            "completed_empty", 0
+        )
         self.stdout.write("\n" + "=" * 60)
-        self.stdout.write(f"Wallets checked: {total}")
-        self.stdout.write(f"With funds     : {funded}")
-        self.stdout.write(f"Partial        : {partial}")
+        self.stdout.write(f"Wallets checked: {len(summaries)}")
+        self.stdout.write(f"Completed      : {completed}")
+        self.stdout.write(f"Failed         : {counts.get('failed', 0)}")
+        self.stdout.write(f"Retry pending  : {counts.get('retry_pending', 0)}")
+        self.stdout.write(
+            "Other/error    : "
+            + str(
+                counts.get("error", 0)
+                + counts.get("checking", 0)
+                + counts.get("never", 0)
+            )
+        )

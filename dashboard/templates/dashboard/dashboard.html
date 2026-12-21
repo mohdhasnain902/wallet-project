@@ -74,12 +74,12 @@
   <div class="card stat">
     <div class="label">Wallets</div>
     <div class="value">{{ total_wallets }}</div>
-    <div class="sub">{{ funded_count }} with a positive total</div>
+    <div class="sub">{{ completed_count }} completed · {{ failed_count }} failed · {{ retry_count }} retry pending</div>
   </div>
   <div class="card stat">
-    <div class="label">Never checked</div>
-    <div class="value">{{ never_count }}</div>
-    <div class="sub">No successful check yet</div>
+    <div class="label">Failed / checking</div>
+    <div class="value">{{ failed_count }}</div>
+    <div class="sub">{{ retry_count }} retry pending · {{ checking_count }} checking · {{ never_count }} never checked</div>
   </div>
   <div class="card stat">
     <div class="label">Generated wallets</div>
@@ -129,6 +129,12 @@
                 {% endif %}
                 {% if row.missing_price %}
                   <div class="tiny warn">{{ row.missing_price }} missing price(s)</div>
+                {% endif %}
+                {% if row.last_check_error %}
+                  <details class="tiny" style="margin-top:4px">
+                    <summary>Check errors</summary>
+                    <div>{{ row.last_check_error }}</div>
+                  </details>
                 {% endif %}
               </td>
               <td>{{ row.last_checked_display }}</td>

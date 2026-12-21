@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from .checking import Checker
+from .checking_parallel import check_wallets_with_retry
 from .derivation import derive_addresses
 from .models import Balance, RunnerState, Wallet, WalletAddress
 from .seed_crypto import decrypt_seed, encrypt_seed, generate_seed, seed_hash
@@ -56,6 +56,11 @@ def _status_label(status):
         "partial": "Partial",
         "never": "Not checked",
         "error": "Error",
+        "checking": "Checking",
+        "retry_pending": "Retry pending",
+        "completed_funded": "Completed · funded",
+        "completed_empty": "Completed · empty",
+        "failed": "Failed",
     }.get(status, status.replace("_", " ").title())
 
 
@@ -66,6 +71,11 @@ def _status_class(status):
         "partial": "warn",
         "never": "muted",
         "error": "error",
+        "checking": "warn",
+        "retry_pending": "warn",
+        "completed_funded": "ok",
+        "completed_empty": "muted",
+        "failed": "error",
     }.get(status, "muted")
 
 
@@ -175,6 +185,7 @@ def _build_rows(wallets_qs=None):
                 "zero_count": len(zeros),
                 "error_count": error_count,
                 "missing_price": missing_price,
+                "last_check_error": wallet.last_check_error,
                 "seed_hash_short": wallet.seed_hash[:10] if wallet.seed_hash else "—",
             }
         )
@@ -206,6 +217,26 @@ def dashboard_view(request):
         for row in all_rows
         if row["wallet"].last_check_status == "never"
     )
+    completed_count = sum(
+        1
+        for row in all_rows
+        if row["wallet"].last_check_status.startswith("completed_")
+    )
+    failed_count = sum(
+        1
+        for row in all_rows
+        if row["wallet"].last_check_status == "failed"
+    )
+    retry_count = sum(
+        1
+        for row in all_rows
+        if row["wallet"].last_check_status == "retry_pending"
+    )
+    checking_count = sum(
+        1
+        for row in all_rows
+        if row["wallet"].last_check_status == "checking"
+    )
     grand_total = sum((row["total_usd"] for row in all_rows), Decimal("0"))
 
     heartbeat_age = None
@@ -230,6 +261,10 @@ def dashboard_view(request):
         "total_wallets": len(all_rows),
         "funded_count": funded_count,
         "never_count": never_count,
+        "completed_count": completed_count,
+        "failed_count": failed_count,
+        "retry_count": retry_count,
+        "checking_count": checking_count,
         "generated_count": Wallet.objects.filter(notes="Generated wallet").count(),
         "include_samples": include_samples,
         "hidden_count": Wallet.objects.filter(is_test=True).count(),
@@ -258,6 +293,7 @@ def start_checking(request):
             process = subprocess.Popen(
                 [
                     sys.executable,
+                    "-u",
                     str(Path(settings.BASE_DIR) / "manage.py"),
                     "wallet_worker",
                 ],
@@ -313,6 +349,10 @@ def stop_checking(request):
     state.is_running = False
     state.pid = None
     state.last_run_status = "stopped"
+    Wallet.objects.filter(last_check_status="checking").update(
+        last_check_status="retry_pending",
+        last_check_error="Checking was stopped before finishing.",
+    )
     state.save()
     messages.success(request, "Automatic checking stopped.")
     return redirect("dashboard:dashboard")
@@ -334,8 +374,6 @@ def generate_seeds(request):
                 {"default_count": default_count, "max_count": 5},
             )
 
-        checker = Checker()
-        checker.fetch_prices()
         stamp = timezone.now().strftime("%Y%m%d-%H%M%S-%f")
         created = []
         for index in range(1, count + 1):
@@ -357,18 +395,30 @@ def generate_seeds(request):
                         "account_index": derived.account_index,
                     },
                 )
-            try:
-                checker.check_wallet(wallet)
-            except Exception:
-                wallet.last_check_status = "error"
-                wallet.save(update_fields=["last_check_status"])
             created.append(wallet)
 
-        messages.success(
-            request,
-            f"Generated and checked {len(created)} wallet(s). "
-            "Use Reveal seed to view a phrase.",
+        summaries = check_wallets_with_retry(created)
+        counts = {}
+        for summary in summaries:
+            counts[summary["status"]] = counts.get(summary["status"], 0) + 1
+        completed = counts.get("completed_funded", 0) + counts.get(
+            "completed_empty", 0
         )
+        failed = counts.get("failed", 0)
+        retrying = counts.get("retry_pending", 0)
+        if failed or retrying:
+            messages.warning(
+                request,
+                f"Generated {len(created)} wallet(s): {completed} completed, "
+                f"{failed} failed, {retrying} retry pending. "
+                "Check the dashboard for details.",
+            )
+        else:
+            messages.success(
+                request,
+                f"Generated and checked {len(created)} wallet(s). "
+                "Use Reveal seed to view a phrase.",
+            )
         return redirect("dashboard:dashboard")
 
     recent = Wallet.objects.filter(notes="Generated wallet").order_by("-created_at")[:5]

@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from dashboard.checking import Checker
+from dashboard.checking_parallel import check_wallets_with_retry
 from dashboard.derivation import derive_addresses
 from dashboard.models import Balance, Wallet, WalletAddress
 from dashboard.seed_crypto import encrypt_seed, generate_seed, seed_hash
@@ -22,10 +22,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         count = max(1, min(options["count"], 5))
-        checker = Checker()
-        checker.fetch_prices()
-
         created = []
+        wallet_objects = []
         for index in range(1, count + 1):
             phrase = generate_seed(128)
             base_label = f"TEST-{index:02d}"
@@ -50,15 +48,22 @@ class Command(BaseCommand):
                     account_index=derived.account_index,
                     is_primary=(position == 0),
                 )
-            checker.check_wallet(wallet)
             created.append((wallet, phrase))
-            self.stdout.write(f"Generated and checked {wallet.label}")
+            wallet_objects.append(wallet)
+            self.stdout.write(f"Generated {wallet.label}")
+
+        summaries = check_wallets_with_retry(wallet_objects)
+        status_by_id = {
+            summary["wallet"].id: summary["status"] for summary in summaries
+        }
 
         self.stdout.write("\n" + "=" * 110)
         self.stdout.write("TEST WALLET RESULTS")
         self.stdout.write("=" * 110)
         for wallet, phrase in created:
-            self.stdout.write(f"\n{wallet.label} -> {wallet.last_check_status}")
+            self.stdout.write(
+                f"\n{wallet.label} -> {status_by_id.get(wallet.id, 'unknown')}"
+            )
             self.stdout.write(f"  seed: {phrase}")
             rows = (
                 Balance.objects.filter(wallet_address__wallet=wallet)

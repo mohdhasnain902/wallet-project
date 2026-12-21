@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from dashboard.checking import Checker
+from dashboard.checking_parallel import check_wallets_with_retry
 from dashboard.models import RunnerState, Wallet
 
 
@@ -29,8 +29,15 @@ class Command(BaseCommand):
         state.last_heartbeat = timezone.now()
         state.save()
 
-        checker = Checker()
-        checker.fetch_prices()
+        def progress(wallet, status, error):
+            if status == "checking":
+                self.stdout.write(f"checking {wallet.label}...")
+            elif status == "retrying":
+                self.stdout.write(f"retrying {wallet.label}: {error}")
+            else:
+                suffix = f" — {error}" if error else ""
+                self.stdout.write(f"{wallet.label}: {status}{suffix}")
+
         self.stdout.write(f"wallet_worker started pid={os.getpid()}")
 
         try:
@@ -47,22 +54,21 @@ class Command(BaseCommand):
                 if not settings.CHECK_TEST_WALLETS:
                     wallets = [wallet for wallet in wallets if not wallet.is_test]
 
-                checker.fetch_prices()
-                funded = 0
-                errors = 0
+                # A stopped or crashed run can leave a wallet in "checking".
+                Wallet.objects.filter(last_check_status="checking").update(
+                    last_check_status="retry_pending",
+                    last_check_error="Previous run was stopped before finishing.",
+                )
 
-                for wallet in wallets:
-                    try:
-                        checker.check_wallet(wallet)
-                        if wallet.last_check_status == "funded":
-                            funded += 1
-                        if wallet.last_check_status == "error":
-                            errors += 1
-                    except Exception as exc:
-                        errors += 1
-                        wallet.last_check_status = "error"
-                        wallet.save(update_fields=["last_check_status"])
-                        self.stderr.write(f"{wallet.label}: {exc}")
+                summaries = check_wallets_with_retry(wallets, progress=progress)
+                funded = sum(
+                    1 for summary in summaries if summary["status"] == "completed_funded"
+                )
+                errors = sum(
+                    1
+                    for summary in summaries
+                    if summary["status"] in ("failed", "retry_pending", "error")
+                )
 
                 state = RunnerState.get()
                 state.last_run_at = timezone.now()
@@ -84,6 +90,10 @@ class Command(BaseCommand):
                         break
                     time.sleep(min(5, max(0, deadline - time.monotonic())))
         finally:
+            Wallet.objects.filter(last_check_status="checking").update(
+                last_check_status="retry_pending",
+                last_check_error="Previous run was stopped before finishing.",
+            )
             state = RunnerState.get()
             if state.pid == os.getpid():
                 state.is_running = False

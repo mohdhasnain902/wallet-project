@@ -12,6 +12,8 @@ class Wallet(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     last_checked_at = models.DateTimeField(null=True, blank=True)
     last_check_status = models.CharField(max_length=20, default="never")
+    # Summary of network checks that failed after retries; saved even when partial.
+    last_check_error = models.TextField(blank=True)
 
     class Meta:
         ordering = ["-created_at"]
