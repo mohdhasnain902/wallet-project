@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
 
 from dashboard.checking_parallel import check_wallets_with_retry
-from dashboard.models import Balance, Wallet
+from dashboard.models import AppConfig, Balance, Wallet
 
 
 class Command(BaseCommand):
@@ -19,7 +19,16 @@ class Command(BaseCommand):
         if not options["include_test"]:
             wallets = wallets.filter(is_test=False)
 
-        summaries = check_wallets_with_retry(list(wallets))
+        config = AppConfig.get()
+        summaries = check_wallets_with_retry(
+            list(wallets),
+            max_workers=config.check_max_workers,
+            task_retries=config.check_task_retries,
+            deferred_retries=config.check_deferred_retries,
+            deferred_task_retries=config.check_deferred_task_retries,
+            delay=config.check_retry_delay_seconds,
+            deferred_delay=config.check_deferred_delay_seconds,
+        )
         counts = {}
         for summary in summaries:
             counts[summary["status"]] = counts.get(summary["status"], 0) + 1

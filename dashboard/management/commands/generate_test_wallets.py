@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand
 
 from dashboard.checking_parallel import check_wallets_with_retry
 from dashboard.derivation import derive_addresses
-from dashboard.models import Balance, Wallet, WalletAddress
+from dashboard.models import AppConfig, Balance, Wallet, WalletAddress
 from dashboard.seed_crypto import encrypt_seed, generate_seed, seed_hash
 
 
@@ -52,7 +52,16 @@ class Command(BaseCommand):
             wallet_objects.append(wallet)
             self.stdout.write(f"Generated {wallet.label}")
 
-        summaries = check_wallets_with_retry(wallet_objects)
+        config = AppConfig.get()
+        summaries = check_wallets_with_retry(
+            wallet_objects,
+            max_workers=config.check_max_workers,
+            task_retries=config.check_task_retries,
+            deferred_retries=config.check_deferred_retries,
+            deferred_task_retries=config.check_deferred_task_retries,
+            delay=config.check_retry_delay_seconds,
+            deferred_delay=config.check_deferred_delay_seconds,
+        )
         status_by_id = {
             summary["wallet"].id: summary["status"] for summary in summaries
         }

@@ -16,7 +16,8 @@ from django.utils import timezone
 
 from .checking_parallel import check_wallets_with_retry
 from .derivation import derive_addresses
-from .models import Balance, RunnerState, Wallet, WalletAddress
+from .forms import AppConfigForm
+from .models import AppConfig, Balance, RunnerState, Wallet, WalletAddress
 from .seed_crypto import decrypt_seed, encrypt_seed, generate_seed, seed_hash
 
 staff_required = user_passes_test(
@@ -203,12 +204,13 @@ def _build_rows(wallets_qs=None):
 @staff_required
 def dashboard_view(request):
     state = RunnerState.get()
+    config = AppConfig.get()
     include_samples = request.GET.get("include_samples") == "1"
     wallets_qs = Wallet.objects.all()
     if not include_samples:
         wallets_qs = wallets_qs.filter(is_test=False)
     all_rows = _build_rows(wallets_qs)
-    paginator = Paginator(all_rows, 50)
+    paginator = Paginator(all_rows, max(1, int(config.wallet_page_size)))
     page_obj = paginator.get_page(request.GET.get("page"))
 
     funded_count = sum(1 for row in all_rows if row["total_usd"] > 0)
@@ -271,8 +273,8 @@ def dashboard_view(request):
         "page_prefix": "include_samples=1&" if include_samples else "",
         "grand_total": grand_total,
         "grand_total_display": f"${grand_total:,.2f}",
-        "generation_limit": settings.SEED_GENERATION_LIMIT,
-        "max_generation": 5,
+        "generation_limit": config.generation_limit,
+        "max_generation": config.generation_limit,
     }
     return render(request, "dashboard/dashboard.html", context)
 
@@ -360,18 +362,38 @@ def stop_checking(request):
 
 @staff_required
 def generate_seeds(request):
-    default_count = settings.SEED_GENERATION_LIMIT
+    config = AppConfig.get()
+    default_count = config.generation_limit
+    max_count = config.generation_limit
+    if max_count < 1:
+        messages.error(
+            request,
+            "Generation limit must be at least 1. Update it on the Settings page.",
+        )
+        return render(
+            request,
+            "dashboard/generate.html",
+            {
+                "default_count": 1,
+                "max_count": 1,
+                "recent": Wallet.objects.filter(notes="Generated wallet")
+                .order_by("-created_at")[:5],
+            },
+        )
     if request.method == "POST":
         try:
             count = int(request.POST.get("count", ""))
         except (TypeError, ValueError):
             count = 0
-        if not 1 <= count <= 5:
-            messages.error(request, "Choose between 1 and 5 seed phrases.")
+        if not 1 <= count <= max_count:
+            messages.error(
+                request,
+                f"Choose between 1 and {max_count} seed phrases.",
+            )
             return render(
                 request,
                 "dashboard/generate.html",
-                {"default_count": default_count, "max_count": 5},
+                {"default_count": default_count, "max_count": max_count},
             )
 
         stamp = timezone.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -397,7 +419,15 @@ def generate_seeds(request):
                 )
             created.append(wallet)
 
-        summaries = check_wallets_with_retry(created)
+        summaries = check_wallets_with_retry(
+            created,
+            max_workers=config.check_max_workers,
+            task_retries=config.check_task_retries,
+            deferred_retries=config.check_deferred_retries,
+            deferred_task_retries=config.check_deferred_task_retries,
+            delay=config.check_retry_delay_seconds,
+            deferred_delay=config.check_deferred_delay_seconds,
+        )
         counts = {}
         for summary in summaries:
             counts[summary["status"]] = counts.get(summary["status"], 0) + 1
@@ -427,10 +457,29 @@ def generate_seeds(request):
         "dashboard/generate.html",
         {
             "default_count": default_count,
-            "max_count": 5,
+            "max_count": max_count,
             "recent": recent,
         },
     )
+
+
+@staff_required
+def config_view(request):
+    config = AppConfig.get()
+    if request.method == "POST":
+        form = AppConfigForm(request.POST, instance=config)
+        if form.is_valid():
+            form.save()
+            messages.success(
+                request,
+                "Settings saved. New checks will use these values; "
+                "a running check pass finishes with the values it started with.",
+            )
+            return redirect("dashboard:config")
+        messages.error(request, "Please fix the errors below.")
+    else:
+        form = AppConfigForm(instance=config)
+    return render(request, "dashboard/config.html", {"form": form, "config": config})
 
 
 @staff_required

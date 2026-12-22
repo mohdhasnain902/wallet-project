@@ -141,3 +141,66 @@ class RunnerState(models.Model):
     def get(cls):
         state, _ = cls.objects.get_or_create(pk=1)
         return state
+
+
+class AppConfig(models.Model):
+    """Runtime-tunable settings stored in the database.
+
+    The row is always pk=1. The app reads it on each generate/check/command
+    run, so changes apply without restarting the web server or worker.
+    """
+
+    id = models.PositiveSmallIntegerField(default=1, primary_key=True)
+    generation_limit = models.PositiveIntegerField(
+        default=5,
+        help_text="Maximum number of wallets the Generate page can create in one request.",
+    )
+    auto_check_interval_seconds = models.PositiveIntegerField(
+        default=900,
+        help_text="Seconds between automatic checking runs.",
+    )
+    wallets_per_run = models.PositiveIntegerField(
+        default=0,
+        help_text="How many wallets to check per automatic run. 0 means all.",
+    )
+    check_max_workers = models.PositiveIntegerField(
+        default=6,
+        help_text="Parallel network checks inside one wallet.",
+    )
+    check_task_retries = models.PositiveIntegerField(
+        default=2,
+        help_text="Immediate retries per failed network check. 0 means no retry.",
+    )
+    check_deferred_retries = models.PositiveIntegerField(
+        default=2,
+        help_text="Deferred retry rounds after all wallets are processed.",
+    )
+    check_deferred_task_retries = models.PositiveIntegerField(
+        default=1,
+        help_text="Retries per failed network in each deferred round.",
+    )
+    check_retry_delay_seconds = models.FloatField(
+        default=2,
+        help_text="Seconds to wait between immediate retries.",
+    )
+    check_deferred_delay_seconds = models.FloatField(
+        default=5,
+        help_text="Seconds to wait between deferred retry rounds.",
+    )
+    wallet_page_size = models.PositiveIntegerField(
+        default=50,
+        help_text="Number of wallets shown per dashboard page.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "app configuration"
+        verbose_name_plural = "app configuration"
+
+    def __str__(self):
+        return "App configuration"
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

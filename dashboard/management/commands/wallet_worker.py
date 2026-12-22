@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from dashboard.checking_parallel import check_wallets_with_retry
-from dashboard.models import RunnerState, Wallet
+from dashboard.models import AppConfig, RunnerState, Wallet
 
 
 class Command(BaseCommand):
@@ -46,13 +46,15 @@ class Command(BaseCommand):
                 if not state.is_running:
                     break
 
-                interval = max(
-                    60,
-                    int(state.interval_seconds or settings.AUTO_CHECK_INTERVAL_SECONDS),
-                )
+                config = AppConfig.get()
+                interval = max(1, int(config.auto_check_interval_seconds))
+                state.interval_seconds = interval
+                state.save()
                 wallets = list(Wallet.objects.all().order_by("id"))
                 if not settings.CHECK_TEST_WALLETS:
                     wallets = [wallet for wallet in wallets if not wallet.is_test]
+                if config.wallets_per_run:
+                    wallets = wallets[: config.wallets_per_run]
 
                 # A stopped or crashed run can leave a wallet in "checking".
                 Wallet.objects.filter(last_check_status="checking").update(
@@ -60,7 +62,16 @@ class Command(BaseCommand):
                     last_check_error="Previous run was stopped before finishing.",
                 )
 
-                summaries = check_wallets_with_retry(wallets, progress=progress)
+                summaries = check_wallets_with_retry(
+                    wallets,
+                    max_workers=config.check_max_workers,
+                    task_retries=config.check_task_retries,
+                    deferred_retries=config.check_deferred_retries,
+                    deferred_task_retries=config.check_deferred_task_retries,
+                    delay=config.check_retry_delay_seconds,
+                    deferred_delay=config.check_deferred_delay_seconds,
+                    progress=progress,
+                )
                 funded = sum(
                     1 for summary in summaries if summary["status"] == "completed_funded"
                 )

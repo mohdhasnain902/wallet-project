@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Settings</h1>
+  <p class="muted">
+    These values are stored in the database and read by the app when it runs.
+    Save them and new generation/checks use them immediately; a check pass
+    that is already running finishes with the values it started with.
+    No restart is needed.
+  </p>
+  <form method="post" style="margin-top:14px">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit" class="primary">Save settings</button>
+    <a class="button" href="{% url 'dashboard:dashboard' %}">Back to dashboard</a>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Current values</h2>
+  <table>
+    <tbody>
+      <tr><td>Generation limit</td><td>{{ config.generation_limit }}</td></tr>
+      <tr><td>Automatic check interval</td><td>{{ config.auto_check_interval_seconds }} seconds</td></tr>
+      <tr><td>Wallets per automatic run</td><td>{% if config.wallets_per_run %}{{ config.wallets_per_run }}{% else %}All{% endif %}</td></tr>
+      <tr><td>Parallel network checks per wallet</td><td>{{ config.check_max_workers }}</td></tr>
+      <tr><td>Immediate retries per network check</td><td>{{ config.check_task_retries }}</td></tr>
+      <tr><td>Deferred retry rounds</td><td>{{ config.check_deferred_retries }}</td></tr>
+      <tr><td>Retries per network in deferred rounds</td><td>{{ config.check_deferred_task_retries }}</td></tr>
+      <tr><td>Retry delay</td><td>{{ config.check_retry_delay_seconds }} seconds</td></tr>
+      <tr><td>Deferred retry delay</td><td>{{ config.check_deferred_delay_seconds }} seconds</td></tr>
+      <tr><td>Dashboard page size</td><td>{{ config.wallet_page_size }}</td></tr>
+      <tr><td>Last updated</td><td>{{ config.updated_at|date:"Y-m-d H:i:s" }}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h2>Not in this page</h2>
+  <p class="muted">
+    RPC endpoints, API keys, and the seed-encryption key stay in .env and
+    .env.dashboard. Those are sensitive or deployment settings; changing them
+    requires a restart.
+  </p>
+</div>
+{% endblock %}

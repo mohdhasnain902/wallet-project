@@ -3,7 +3,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -261,32 +260,17 @@ def check_wallets_with_retry(
     network checks. Wallets that still fail are saved as failed with the error
     summary in last_check_error.
     """
-    max_workers = max_workers or getattr(settings, "CHECK_MAX_WORKERS", 6)
-    task_retries = (
-        task_retries
-        if task_retries is not None
-        else getattr(settings, "CHECK_TASK_RETRIES", 2)
+    max_workers = max(1, int(max_workers or 6))
+    task_retries = max(0, int(task_retries if task_retries is not None else 2))
+    deferred_retries = max(
+        0, int(deferred_retries if deferred_retries is not None else 2)
     )
-    deferred_retries = (
-        deferred_retries
-        if deferred_retries is not None
-        else getattr(settings, "CHECK_DEFERRED_RETRIES", 2)
+    deferred_task_retries = max(
+        0,
+        int(deferred_task_retries if deferred_task_retries is not None else 1),
     )
-    deferred_task_retries = (
-        deferred_task_retries
-        if deferred_task_retries is not None
-        else getattr(settings, "CHECK_DEFERRED_TASK_RETRIES", 1)
-    )
-    delay = (
-        delay
-        if delay is not None
-        else getattr(settings, "CHECK_RETRY_DELAY_SECONDS", 2)
-    )
-    deferred_delay = (
-        deferred_delay
-        if deferred_delay is not None
-        else getattr(settings, "CHECK_DEFERRED_DELAY_SECONDS", 5)
-    )
+    delay = max(0.0, float(delay if delay is not None else 2))
+    deferred_delay = max(0.0, float(deferred_delay if deferred_delay is not None else 5))
 
     checker = Checker()
     checker.fetch_prices()

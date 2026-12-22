@@ -5,7 +5,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 
 from .checking_parallel import check_wallets_with_retry
-from .models import ApiCredential, Balance, Wallet, WalletAddress
+from .models import AppConfig, ApiCredential, Balance, Wallet, WalletAddress
 from .seed_crypto import decrypt_seed
 
 
@@ -74,9 +74,7 @@ class WalletAdmin(admin.ModelAdmin):
     total_usd.short_description = "Total USD"
 
     def balances_link(self, obj):
-        url = reverse("admin:dashboard_balance_changelist") + (
-            f"?q={obj.label}"
-        )
+        url = reverse("admin:dashboard_balance_changelist") + (f"?q={obj.label}")
         return format_html('<a href="{}">Balances</a>', url)
 
     balances_link.short_description = "Balances"
@@ -88,7 +86,16 @@ class WalletAdmin(admin.ModelAdmin):
     reveal_link.short_description = "Seed"
 
     def check_selected_wallets(self, request, queryset):
-        summaries = check_wallets_with_retry(list(queryset))
+        config = AppConfig.get()
+        summaries = check_wallets_with_retry(
+            list(queryset),
+            max_workers=config.check_max_workers,
+            task_retries=config.check_task_retries,
+            deferred_retries=config.check_deferred_retries,
+            deferred_task_retries=config.check_deferred_task_retries,
+            delay=config.check_retry_delay_seconds,
+            deferred_delay=config.check_deferred_delay_seconds,
+        )
         counts = {}
         for summary in summaries:
             counts[summary["status"]] = counts.get(summary["status"], 0) + 1
@@ -104,6 +111,15 @@ class WalletAdmin(admin.ModelAdmin):
         )
 
     check_selected_wallets.short_description = "Check selected wallets"
+
+
+@admin.register(AppConfig)
+class AppConfigAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(WalletAddress)
@@ -122,7 +138,15 @@ class BalanceAdmin(admin.ModelAdmin):
 
 @admin.register(ApiCredential)
 class ApiCredentialAdmin(admin.ModelAdmin):
-    list_display = ("provider", "label", "enabled", "priority", "quota_used", "last_used_at", "last_error")
+    list_display = (
+        "provider",
+        "label",
+        "enabled",
+        "priority",
+        "quota_used",
+        "last_used_at",
+        "last_error",
+    )
     list_filter = ("provider", "enabled")
     search_fields = ("label",)
     readonly_fields = ("encrypted_key",)

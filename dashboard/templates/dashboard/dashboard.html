@@ -22,7 +22,8 @@
         {% csrf_token %}
         <button type="submit" class="danger" {% if not runner_alive %}disabled{% endif %}>Stop checking</button>
       </form>
-      <a class="button" href="{% url 'dashboard:generate' %}">Generate 1-5 wallets</a>
+      <a class="button" href="{% url 'dashboard:generate' %}">Generate wallets</a>
+      <a class="button" href="{% url 'dashboard:config' %}">Settings</a>
       {% if hidden_count %}
         {% if include_samples %}
           <a class="button" href="?">Hide hidden wallets</a>

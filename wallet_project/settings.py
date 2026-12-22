@@ -112,23 +112,11 @@ LOGIN_URL = "/admin/login/"
 LOGIN_REDIRECT_URL = "/dashboard/"
 LOGOUT_REDIRECT_URL = "/admin/login/"
 
-# Seed generation: the form is limited to 1-5. This setting sets the default.
-SEED_GENERATION_LIMIT = max(1, min(5, int(os.environ.get("SEED_GENERATION_LIMIT", "5"))))
+# Runtime tuning (generation limit, check interval, workers/retries, page size)
+# is stored in AppConfig and editable from /dashboard/config/ without a restart.
 # The background worker skips sample wallets (is_test=True) by default.
 # Generated wallets are normal wallets and are checked automatically.
 CHECK_TEST_WALLETS = os.environ.get("CHECK_TEST_WALLETS", "0") == "1"
-AUTO_CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("AUTO_CHECK_INTERVAL_SECONDS", "900")))
-
-# Parallel checking: one wallet at a time, its networks checked concurrently.
-CHECK_MAX_WORKERS = max(1, min(16, int(os.environ.get("CHECK_MAX_WORKERS", "6"))))
-# Retries per network check during the main wallet pass.
-CHECK_TASK_RETRIES = max(0, min(5, int(os.environ.get("CHECK_TASK_RETRIES", "2"))))
-# Retry rounds after all wallets have been processed, for wallets with errors.
-CHECK_DEFERRED_RETRIES = max(0, min(5, int(os.environ.get("CHECK_DEFERRED_RETRIES", "2"))))
-# Retries per network check in each deferred round.
-CHECK_DEFERRED_TASK_RETRIES = max(0, min(5, int(os.environ.get("CHECK_DEFERRED_TASK_RETRIES", "1"))))
-CHECK_RETRY_DELAY_SECONDS = max(0.0, float(os.environ.get("CHECK_RETRY_DELAY_SECONDS", "2")))
-CHECK_DEFERRED_DELAY_SECONDS = max(0.0, float(os.environ.get("CHECK_DEFERRED_DELAY_SECONDS", "5")))
 
 # Local HTTP development. If you put this behind HTTPS, set these to True.
 SESSION_COOKIE_SECURE = False

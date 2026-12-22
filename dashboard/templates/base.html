@@ -202,6 +202,7 @@
     <nav>
       <a href="{% url 'dashboard:dashboard' %}">Dashboard</a>
       <a href="{% url 'dashboard:generate' %}">Generate seed phrases</a>
+      <a href="{% url 'dashboard:config' %}">Settings</a>
       <a href="{% url 'admin:index' %}">Admin</a>
       <form method="post" action="{% url 'admin:logout' %}" class="inline">
         {% csrf_token %}
