@@ -204,3 +204,36 @@ class AppConfig(models.Model):
     def get(cls):
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+
+class ContinuousRunnerState(models.Model):
+    """Single-row control state for the continuous generate/check loop."""
+
+    id = models.PositiveSmallIntegerField(default=1, primary_key=True)
+    is_running = models.BooleanField(default=False)
+    pid = models.PositiveIntegerField(null=True, blank=True)
+    current_wallet = models.CharField(max_length=200, blank=True)
+    last_wallet = models.CharField(max_length=200, blank=True)
+    last_status = models.CharField(max_length=50, blank=True)
+    last_error = models.TextField(blank=True)
+    wallets_created = models.PositiveIntegerField(default=0)
+    wallets_completed = models.PositiveIntegerField(default=0)
+    wallets_failed = models.PositiveIntegerField(default=0)
+    last_started = models.DateTimeField(null=True, blank=True)
+    last_heartbeat = models.DateTimeField(null=True, blank=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_status = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "continuous runner state"
+        verbose_name_plural = "continuous runner state"
+
+    def __str__(self):
+        return "Continuous runner"
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

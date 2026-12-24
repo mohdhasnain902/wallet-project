@@ -10,5 +10,7 @@ urlpatterns = [
     path("config/", views.config_view, name="config"),
     path("start/", views.start_checking, name="start"),
     path("stop/", views.stop_checking, name="stop"),
+    path("start-continuous/", views.start_continuous, name="start_continuous"),
+    path("stop-continuous/", views.stop_continuous, name="stop_continuous"),
     path("wallet/<int:pk>/reveal/", views.reveal_seed, name="reveal"),
 ]

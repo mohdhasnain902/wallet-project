@@ -71,6 +71,64 @@
   {% endif %}
 </div>
 
+<div class="card">
+  <div class="status-row">
+    <div>
+      <h1>Continuous checking</h1>
+      <div class="pill-row" style="margin-top:6px">
+        <span class="pill {% if continuous_alive %}ok{% elif continuous_state.is_running %}warn{% else %}muted{% endif %}">
+          {% if continuous_alive %}Running{% elif continuous_state.is_running %}Starting...{% else %}Stopped{% endif %}
+        </span>
+        <span class="muted tiny">1 wallet per iteration, all embedded chains</span>
+        {% if continuous_state.pid %}<span class="muted tiny">PID {{ continuous_state.pid }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="toolbar">
+      <form method="post" action="{% url 'dashboard:start_continuous' %}" class="inline">
+        {% csrf_token %}
+        <button type="submit" class="primary" {% if continuous_alive %}disabled{% endif %}>start continuous</button>
+      </form>
+      <form method="post" action="{% url 'dashboard:stop_continuous' %}" class="inline">
+        {% csrf_token %}
+        <button type="submit" class="danger" {% if not continuous_alive %}disabled{% endif %}>stop continuous</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="grid cols-4" style="margin-top:14px">
+    <div class="stat">
+      <div class="label">Current wallet</div>
+      <div class="value" style="font-size:14px">{{ continuous_state.current_wallet|default:"—" }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Last wallet</div>
+      <div class="value" style="font-size:14px">{{ continuous_state.last_wallet|default:"—" }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Last result</div>
+      <div class="value" style="font-size:14px">{{ continuous_state.last_status|default:"—" }}</div>
+      <div class="sub">{{ continuous_state.last_error|truncatechars:160|default:"" }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Created / failed</div>
+      <div class="value">{{ continuous_state.wallets_created }} / {{ continuous_state.wallets_failed }}</div>
+      <div class="sub">{{ continuous_state.wallets_completed }} completed</div>
+    </div>
+  </div>
+
+  <p class="tiny muted" style="margin:12px 0 0">
+    Ignores the generation limit and the wallets-per-run cap: it always creates
+    and checks one wallet per iteration. Check retries still use the Settings values.
+  </p>
+
+  {% if continuous_stale %}
+    <div class="warning" style="margin-top:12px">
+      The continuous runner has not sent a heartbeat recently. It may be stuck or the process may have died.
+      Press stop continuous, then start continuous.
+    </div>
+  {% endif %}
+</div>
+
 <div class="grid cols-4">
   <div class="card stat">
     <div class="label">Wallets</div>

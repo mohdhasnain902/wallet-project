@@ -25,3 +25,5 @@ venv/
 # runtime files
 wallet_worker.log
 wallet_worker.lock
+wallet_continuous.log
+wallet_continuous.lock

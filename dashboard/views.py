@@ -17,7 +17,14 @@ from django.utils import timezone
 from .checking_parallel import check_wallets_with_retry
 from .derivation import derive_addresses
 from .forms import AppConfigForm
-from .models import AppConfig, Balance, RunnerState, Wallet, WalletAddress
+from .models import (
+    AppConfig,
+    Balance,
+    ContinuousRunnerState,
+    RunnerState,
+    Wallet,
+    WalletAddress,
+)
 from .seed_crypto import decrypt_seed, encrypt_seed, generate_seed, seed_hash
 
 staff_required = user_passes_test(
@@ -205,6 +212,20 @@ def _build_rows(wallets_qs=None):
 def dashboard_view(request):
     state = RunnerState.get()
     config = AppConfig.get()
+    continuous_state = ContinuousRunnerState.get()
+    continuous_alive = continuous_state.is_running and _pid_alive(
+        continuous_state.pid
+    )
+    continuous_heartbeat_age = (
+        int((timezone.now() - continuous_state.last_heartbeat).total_seconds())
+        if continuous_state.last_heartbeat
+        else None
+    )
+    continuous_stale = (
+        continuous_state.is_running
+        and continuous_heartbeat_age is not None
+        and continuous_heartbeat_age > 300
+    )
     include_samples = request.GET.get("include_samples") == "1"
     wallets_qs = Wallet.objects.all()
     if not include_samples:
@@ -256,6 +277,9 @@ def dashboard_view(request):
     context = {
         "state": state,
         "runner_alive": runner_alive,
+        "continuous_state": continuous_state,
+        "continuous_alive": continuous_alive,
+        "continuous_stale": continuous_stale,
         "heartbeat_age": heartbeat_age,
         "heartbeat_stale": heartbeat_stale,
         "rows": page_obj,
@@ -357,6 +381,89 @@ def stop_checking(request):
     )
     state.save()
     messages.success(request, "Automatic checking stopped.")
+    return redirect("dashboard:dashboard")
+
+
+@staff_required
+def start_continuous(request):
+    state = ContinuousRunnerState.get()
+    if state.is_running and _pid_alive(state.pid):
+        messages.info(request, "Continuous checking is already running.")
+        return redirect("dashboard:dashboard")
+
+    if state.pid and not _pid_alive(state.pid):
+        state.pid = None
+
+    log_path = Path(settings.BASE_DIR) / "wallet_continuous.log"
+    try:
+        with open(log_path, "a", encoding="utf-8") as log_handle:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-u",
+                    str(Path(settings.BASE_DIR) / "manage.py"),
+                    "wallet_continuous",
+                ],
+                cwd=settings.BASE_DIR,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+    except Exception as exc:
+        messages.error(request, f"Could not start continuous checking: {exc}")
+        return redirect("dashboard:dashboard")
+
+    state.is_running = True
+    state.pid = process.pid
+    state.current_wallet = ""
+    state.last_started = timezone.now()
+    state.last_heartbeat = timezone.now()
+    state.last_run_status = "starting"
+    state.save()
+
+    time.sleep(1)
+    if process.poll() is not None:
+        state.is_running = False
+        state.pid = None
+        state.last_run_status = f"exited with code {process.returncode}"
+        state.save()
+        messages.error(
+            request,
+            "Continuous checking exited immediately. See wallet_continuous.log.",
+        )
+    else:
+        messages.success(request, "Continuous checking started.")
+    return redirect("dashboard:dashboard")
+
+
+@staff_required
+def stop_continuous(request):
+    state = ContinuousRunnerState.get()
+    pid = state.pid
+    if pid and _pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(20):
+            if not _pid_alive(pid):
+                break
+            time.sleep(0.25)
+        if _pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    Wallet.objects.filter(last_check_status="checking").update(
+        last_check_status="retry_pending",
+        last_check_error="Continuous checking was stopped before finishing.",
+    )
+    state.is_running = False
+    state.pid = None
+    state.current_wallet = ""
+    state.last_run_status = "stopped"
+    state.save()
+    messages.success(request, "Continuous checking stopped.")
     return redirect("dashboard:dashboard")
 
 
