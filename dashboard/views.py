@@ -26,6 +26,7 @@ from .models import (
     WalletAddress,
 )
 from .seed_crypto import decrypt_seed, encrypt_seed, generate_seed, seed_hash
+from .verification import verify_wallets
 
 staff_required = user_passes_test(
     lambda user: user.is_staff,
@@ -464,6 +465,27 @@ def stop_continuous(request):
     state.last_run_status = "stopped"
     state.save()
     messages.success(request, "Continuous checking stopped.")
+    return redirect("dashboard:dashboard")
+
+
+@staff_required
+def verify_wallets_view(request):
+    ok, bad = verify_wallets()
+    if bad:
+        details = "; ".join(
+            f"{item['label']}: {', '.join(item['reasons'])}" for item in bad[:5]
+        )
+        if len(bad) > 5:
+            details += f" ... and {len(bad) - 5} more"
+        messages.error(
+            request,
+            f"Wallet verification failed for {len(bad)} wallet(s): {details}",
+        )
+    else:
+        messages.success(
+            request,
+            f"Verified {ok} wallet(s): real BIP39 seeds and matching addresses.",
+        )
     return redirect("dashboard:dashboard")
 
 

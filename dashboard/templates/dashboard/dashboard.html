@@ -24,6 +24,10 @@
       </form>
       <a class="button" href="{% url 'dashboard:generate' %}">Generate wallets</a>
       <a class="button" href="{% url 'dashboard:config' %}">Settings</a>
+      <form method="post" action="{% url 'dashboard:verify_wallets' %}" class="inline">
+        {% csrf_token %}
+        <button type="submit" class="button">Verify wallets</button>
+      </form>
       {% if hidden_count %}
         {% if include_samples %}
           <a class="button" href="?">Hide hidden wallets</a>
