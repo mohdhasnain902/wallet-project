@@ -140,7 +140,7 @@ class Command(BaseCommand):
                 current_label = label
                 time.sleep(1)
 
-            incomplete = list(
+            drain_qs = (
                 Wallet.objects.filter(
                     last_check_status__in=[
                         "never",
@@ -150,9 +150,17 @@ class Command(BaseCommand):
                     ]
                 )
                 .exclude(is_test=True)
-                .exclude(label=current_label or "")
                 .order_by("id")
             )
+            if current_label:
+                current_status = (
+                    Wallet.objects.filter(label=current_label)
+                    .values_list("last_check_status", flat=True)
+                    .first()
+                )
+                if current_status in ("completed_funded", "completed_empty"):
+                    drain_qs = drain_qs.exclude(label=current_label)
+            incomplete = list(drain_qs)
             if incomplete:
                 self.stdout.write(
                     f"stop requested: no new wallets; draining "
