@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Import CSV{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Import CSV</h1>
+  <p class="muted tiny">
+    Upload a CSV with seed phrases, or a CSV with wallet/chain/address rows.
+    The file is processed in memory and is not saved by the app. Only upload
+    your own data. A seed phrase CSV needs a column named
+    <code>seed_phrase</code>, <code>seed</code>, <code>phrase</code>, or
+    <code>mnemonic</code>; an address CSV needs <code>chain</code> and
+    <code>address</code> columns (plus an optional <code>label</code>).
+  </p>
+  <form method="post" enctype="multipart/form-data" style="margin-top:14px">
+    {% csrf_token %}
+    <p>
+      <label class="tiny">CSV file (max 2 MB)<br>
+        <input type="file" name="csv_file" accept=".csv,text/csv" required
+               style="display:block;margin-top:6px">
+      </label>
+    </p>
+    <p>
+      <label>
+        <input type="checkbox" name="do_check" checked>
+        Check balances after import
+      </label>
+    </p>
+    <button type="submit" class="primary">Import</button>
+    <a class="button" href="{% url 'dashboard:dashboard' %}">Cancel</a>
+  </form>
+</div>
+
+{% if result %}
+  <div class="card">
+    <h2>Import result: {{ filename }}</h2>
+    <table>
+      <tbody>
+        {% if result.kind == "seed" %}
+          <tr><td>New wallets</td><td>{{ result.created }}</td></tr>
+          <tr><td>Existing wallets updated</td><td>{{ result.updated }}</td></tr>
+        {% else %}
+          <tr><td>New wallets</td><td>{{ result.created_wallets }}</td></tr>
+          <tr><td>New addresses</td><td>{{ result.added_addresses }}</td></tr>
+        {% endif %}
+        <tr><td>Invalid/empty rows</td><td>{{ result.invalid }}</td></tr>
+        <tr><td>Wallets checked</td><td>{{ result.checked }}</td></tr>
+      </tbody>
+    </table>
+
+    {% if result.errors %}
+      <h3 style="margin-top:16px">Issues</h3>
+      <ul class="tiny">
+        {% for error in result.errors|slice:":50" %}
+          <li>{{ error|truncatechars:300 }}</li>
+        {% endfor %}
+      </ul>
+      {% if result.errors|length > 50 %}
+        <p class="tiny muted">... and {{ result.errors|length|add:"-50" }} more.</p>
+      {% endif %}
+    {% endif %}
+
+    <p class="tiny muted">
+      Importing more rows does not overwrite existing wallets. Existing seeds
+      are kept; missing account indexes are added.
+    </p>
+    <a class="button" href="{% url 'dashboard:dashboard' %}">Back to dashboard</a>
+  </div>
+{% endif %}
+{% endblock %}

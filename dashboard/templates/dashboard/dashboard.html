@@ -25,6 +25,8 @@
       <a class="button" href="{% url 'dashboard:generate' %}">Generate wallets</a>
       <a class="button" href="{% url 'dashboard:config' %}">Settings</a>
       <a class="button" href="{% url 'dashboard:history' %}">History</a>
+      <a class="button" href="{% url 'dashboard:import_csv' %}">Import CSV</a>
+      <a class="button" href="{% url 'dashboard:export_csv' %}">Export CSV</a>
       <form method="post" action="{% url 'dashboard:verify_wallets' %}" class="inline">
         {% csrf_token %}
         <button type="submit" class="button">Verify wallets</button>
@@ -73,6 +75,36 @@
       The runner has not sent a heartbeat recently. It may be stuck or the process may have died.
       Press Stop, then Start.
     </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Holdings by chain</h2>
+  {% if chain_totals %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Chain</th>
+            <th class="num">Positions with balance</th>
+            <th class="num">Positions checked</th>
+            <th class="num">Total USD</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in chain_totals %}
+            <tr>
+              <td class="label">{{ item.chain }}</td>
+              <td class="num">{{ item.funded_positions }}</td>
+              <td class="num">{{ item.positions }}</td>
+              <td class="num">{{ item.total_usd_display }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted tiny">No balances yet.</p>
   {% endif %}
 </div>
 

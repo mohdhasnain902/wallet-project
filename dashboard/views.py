@@ -1,3 +1,4 @@
+import csv
 import os
 import signal
 import subprocess
@@ -10,6 +11,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core.paginator import Paginator
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -17,6 +19,7 @@ from django.utils import timezone
 from .checking_parallel import check_wallets_with_retry
 from .derivation import derive_addresses
 from .forms import AppConfigForm
+from .imports import detect_csv_kind, import_address_csv, import_seed_csv
 from .models import (
     AppConfig,
     Balance,
@@ -264,6 +267,31 @@ def dashboard_view(request):
     )
     grand_total = sum((row["total_usd"] for row in all_rows), Decimal("0"))
 
+    chain_totals_map = {}
+    for row in all_rows:
+        for item in row["holdings"] + row["zero_holdings"]:
+            entry = chain_totals_map.setdefault(
+                item["chain"],
+                {
+                    "chain": item["chain"],
+                    "total_usd": Decimal("0"),
+                    "positions": 0,
+                    "funded_positions": 0,
+                },
+            )
+            if item["has_price"]:
+                entry["total_usd"] += item["usd"]
+            entry["positions"] += 1
+            if item["amount"] > 0:
+                entry["funded_positions"] += 1
+    chain_totals = sorted(
+        chain_totals_map.values(),
+        key=lambda item: item["total_usd"],
+        reverse=True,
+    )
+    for item in chain_totals:
+        item["total_usd_display"] = f"${item['total_usd']:,.2f}"
+
     heartbeat_age = None
     if state.last_heartbeat:
         heartbeat_age = int(
@@ -299,6 +327,7 @@ def dashboard_view(request):
         "page_prefix": "include_samples=1&" if include_samples else "",
         "grand_total": grand_total,
         "grand_total_display": f"${grand_total:,.2f}",
+        "chain_totals": chain_totals,
         "generation_limit": config.generation_limit,
         "max_generation": config.generation_limit,
     }
@@ -363,6 +392,91 @@ def history_view(request):
         "total_entries": paginator.count,
     }
     return render(request, "dashboard/history.html", context)
+
+
+@staff_required
+def export_csv(request):
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    filename = f"wallet-balances-{timezone.now():%Y%m%d-%H%M%S}.csv"
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    writer = csv.writer(response)
+    writer.writerow(
+        [
+            "wallet",
+            "watch_only",
+            "chain",
+            "asset",
+            "amount",
+            "usd",
+            "status",
+            "last_checked_at",
+        ]
+    )
+    balances = Balance.objects.select_related("wallet_address__wallet").order_by(
+        "wallet_address__wallet__label",
+        "chain",
+        "asset",
+    )
+    for balance in balances:
+        wallet = balance.wallet_address.wallet
+        writer.writerow(
+            [
+                wallet.label,
+                "yes" if wallet.is_watch_only else "no",
+                balance.chain,
+                balance.asset,
+                "" if balance.amount is None else f"{balance.amount:.18f}",
+                "" if balance.usd is None else f"{balance.usd:.2f}",
+                balance.status,
+                (
+                    wallet.last_checked_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+                    if wallet.last_checked_at
+                    else ""
+                ),
+            ]
+        )
+    return response
+
+
+@staff_required
+def import_csv(request):
+    if request.method == "POST":
+        uploaded = request.FILES.get("csv_file")
+        if not uploaded:
+            messages.error(request, "Choose a CSV file first.")
+            return render(request, "dashboard/upload.html")
+        if uploaded.size > 2 * 1024 * 1024:
+            messages.error(request, "CSV is too large (2 MB limit).")
+            return render(request, "dashboard/upload.html")
+
+        try:
+            text = uploaded.read().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            messages.error(request, "CSV must be UTF-8 text.")
+            return render(request, "dashboard/upload.html")
+
+        do_check = request.POST.get("do_check") == "on"
+        kind = detect_csv_kind(text)
+        try:
+            if kind == "seed":
+                result = import_seed_csv(text, do_check=do_check)
+            elif kind == "address":
+                result = import_address_csv(text, do_check=do_check)
+            else:
+                raise ValueError(
+                    "CSV needs a seed phrase column, or chain and address columns."
+                )
+        except Exception as exc:
+            messages.error(request, str(exc))
+            return render(request, "dashboard/upload.html")
+
+        return render(
+            request,
+            "dashboard/upload.html",
+            {"result": result, "filename": uploaded.name},
+        )
+
+    return render(request, "dashboard/upload.html")
 
 
 @staff_required
