@@ -9,6 +9,7 @@ urlpatterns = [
     path("generate/", views.generate_seeds, name="generate"),
     path("config/", views.config_view, name="config"),
     path("verify/", views.verify_wallets_view, name="verify_wallets"),
+    path("history/", views.history_view, name="history"),
     path("start/", views.start_checking, name="start"),
     path("stop/", views.stop_checking, name="stop"),
     path("start-continuous/", views.start_continuous, name="start_continuous"),

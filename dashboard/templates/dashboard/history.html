@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Balance history{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="status-row">
+    <div>
+      <h1>Balance history</h1>
+      <p class="muted tiny" style="margin:4px 0 0">
+        Append-only results from every check. The current balance is still shown on the dashboard.
+        Rows are added when a position changes; unchanged checks are not repeated.
+      </p>
+    </div>
+    <div class="toolbar">
+      <a class="button" href="{% url 'dashboard:dashboard' %}">Back to dashboard</a>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" class="pill-row">
+    <label class="tiny">Wallet
+      <select name="wallet" style="background:#0d131a;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px">
+        <option value="">All wallets</option>
+        {% for wallet in wallets %}
+          <option value="{{ wallet.id }}" {% if filters.wallet == wallet.id|stringformat:"d" %}selected{% endif %}>
+            {{ wallet.label }}{% if wallet.is_watch_only %} (watch-only){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="tiny">Chain
+      <select name="chain" style="background:#0d131a;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px">
+        <option value="">All chains</option>
+        {% for chain in chains %}
+          <option value="{{ chain }}" {% if filters.chain == chain %}selected{% endif %}>{{ chain }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="tiny">Asset
+      <select name="asset" style="background:#0d131a;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px">
+        <option value="">All assets</option>
+        {% for asset in assets %}
+          <option value="{{ asset }}" {% if filters.asset == asset %}selected{% endif %}>{{ asset }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Filter</button>
+    <a class="button" href="{% url 'dashboard:history' %}">Clear</a>
+  </form>
+
+  <p class="tiny muted" style="margin:14px 0 0">
+    {{ total_entries }} matching entr{{ total_entries|pluralize:"y,ies" }}
+    · showing page {{ page_obj.number }} of {{ page_obj.paginator.num_pages|default:1 }}
+  </p>
+
+  {% if entries %}
+    <div class="table-wrap" style="margin-top:10px">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (UTC)</th>
+            <th>Wallet</th>
+            <th>Chain</th>
+            <th>Asset</th>
+            <th class="num">Amount</th>
+            <th class="num">USD</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in entries %}
+            <tr>
+              <td class="tiny">{{ entry.captured_display }}</td>
+              <td class="label">
+                {{ entry.wallet.label }}
+                {% if entry.wallet.is_watch_only %}<span class="pill" style="margin-left:6px">Watch-only</span>{% endif %}
+              </td>
+              <td class="tiny">{{ entry.chain }}</td>
+              <td class="tiny">{{ entry.asset }}</td>
+              <td class="num">{{ entry.amount_display }}</td>
+              <td class="num">{{ entry.usd_display }}</td>
+              <td class="tiny">{{ entry.status }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty">No history entries match this filter.</div>
+  {% endif %}
+
+  {% if page_obj.has_other_pages %}
+    <div class="pagination">
+      {% if page_obj.has_previous %}
+        <a class="button" href="?{{ page_prefix }}page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="muted tiny">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="button" href="?{{ page_prefix }}page={{ page_obj.next_page_number }}">Next</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

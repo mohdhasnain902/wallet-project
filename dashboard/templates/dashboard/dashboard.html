@@ -24,6 +24,7 @@
       </form>
       <a class="button" href="{% url 'dashboard:generate' %}">Generate wallets</a>
       <a class="button" href="{% url 'dashboard:config' %}">Settings</a>
+      <a class="button" href="{% url 'dashboard:history' %}">History</a>
       <form method="post" action="{% url 'dashboard:verify_wallets' %}" class="inline">
         {% csrf_token %}
         <button type="submit" class="button">Verify wallets</button>

@@ -20,6 +20,7 @@ from .forms import AppConfigForm
 from .models import (
     AppConfig,
     Balance,
+    BalanceHistory,
     ContinuousRunnerState,
     RunnerState,
     Wallet,
@@ -302,6 +303,66 @@ def dashboard_view(request):
         "max_generation": config.generation_limit,
     }
     return render(request, "dashboard/dashboard.html", context)
+
+
+@staff_required
+def history_view(request):
+    qs = BalanceHistory.objects.select_related("wallet_address__wallet")
+    wallet_id = request.GET.get("wallet", "").strip()
+    chain = request.GET.get("chain", "").strip()
+    asset = request.GET.get("asset", "").strip()
+
+    if wallet_id.isdigit():
+        qs = qs.filter(wallet_address__wallet__id=int(wallet_id))
+    if chain:
+        qs = qs.filter(chain=chain)
+    if asset:
+        qs = qs.filter(asset=asset)
+
+    paginator = Paginator(qs, 100)
+    page_obj = paginator.get_page(request.GET.get("page"))
+    entries = []
+    for row in page_obj:
+        entries.append(
+            {
+                "captured_display": row.captured_at.strftime(
+                    "%Y-%m-%d %H:%M UTC"
+                ),
+                "wallet": row.wallet_address.wallet,
+                "chain": row.chain,
+                "asset": row.asset,
+                "amount_display": _display_amount(row.amount, row.asset),
+                "usd_display": (
+                    f"${row.usd:,.2f}" if row.usd is not None else "—"
+                ),
+                "status": row.status,
+            }
+        )
+
+    params = request.GET.copy()
+    params.pop("page", None)
+    query_string = params.urlencode()
+    page_prefix = f"{query_string}&" if query_string else ""
+
+    context = {
+        "entries": entries,
+        "page_obj": page_obj,
+        "page_prefix": page_prefix,
+        "wallets": Wallet.objects.order_by("label"),
+        "chains": list(
+            qs.values_list("chain", flat=True).distinct().order_by("chain")
+        ),
+        "assets": list(
+            qs.values_list("asset", flat=True).distinct().order_by("asset")[:300]
+        ),
+        "filters": {
+            "wallet": wallet_id,
+            "chain": chain,
+            "asset": asset,
+        },
+        "total_entries": paginator.count,
+    }
+    return render(request, "dashboard/history.html", context)
 
 
 @staff_required

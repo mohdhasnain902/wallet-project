@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .checking import EVM_CHAINS, Checker, Row
+from .history import record_history
 from .models import Balance, Wallet
 
 RETRYABLE_STATUSES = {"error", "price_missing"}
@@ -145,6 +146,7 @@ def _write_rows(wallet, results):
         for row in result.rows:
             row.wallet_address_id = result.wa_id
             rows.append(row)
+    captured_at = timezone.now()
     for row in rows:
         Balance.objects.create(
             wallet_address_id=row.wallet_address_id,
@@ -154,6 +156,7 @@ def _write_rows(wallet, results):
             usd=row.usd,
             status=row.status,
         )
+    record_history(wallet, rows)
 
 
 def _save_results(wallet, results, status, error=""):

@@ -9,6 +9,7 @@ from web3 import Web3
 from web3.middleware import ExtraDataToPOAMiddleware
 
 from .models import Balance, WalletAddress
+from .history import record_history
 
 
 EVM_CHAINS = {
@@ -453,6 +454,7 @@ class Checker:
                 usd=row.usd,
                 status=row.status,
             )
+        record_history(wallet, rows)
 
         any_error = any(
             r.amount is None or r.status == "error" for r in rows

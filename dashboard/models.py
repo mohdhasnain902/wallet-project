@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 
 class Wallet(models.Model):
@@ -80,6 +81,38 @@ class Balance(models.Model):
 
     def __str__(self):
         return f"{self.asset} on {self.chain}"
+
+
+class BalanceHistory(models.Model):
+    """Append-only record of each checked balance position.
+
+    Balance holds the latest state; this keeps every check result so changes
+    over time can be reviewed. One row per wallet address, chain, and asset.
+    """
+
+    wallet_address = models.ForeignKey(
+        WalletAddress, related_name="history", on_delete=models.CASCADE
+    )
+    chain = models.CharField(max_length=20)
+    asset = models.CharField(max_length=32)
+    amount = models.DecimalField(
+        max_digits=50, decimal_places=18, null=True, blank=True
+    )
+    usd = models.DecimalField(
+        max_digits=24, decimal_places=2, null=True, blank=True
+    )
+    status = models.CharField(max_length=20, default="ok")
+    captured_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-captured_at", "-id"]
+        indexes = [
+            models.Index(fields=["wallet_address", "-captured_at"]),
+            models.Index(fields=["chain", "asset", "-captured_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.asset} on {self.chain} at {self.captured_at:%Y-%m-%d %H:%M}"
 
 
 class ApiCredential(models.Model):
