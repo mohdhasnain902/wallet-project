@@ -1,7 +1,5 @@
 import fcntl
 import os
-import signal
-import threading
 import time
 
 from django.conf import settings
@@ -16,8 +14,9 @@ from dashboard.seed_crypto import encrypt_seed, generate_seed, seed_hash
 
 class Command(BaseCommand):
     help = (
-        "Continuously generate one wallet, check it across all supported "
-        "chains, then repeat until the dashboard stops it."
+        "Continuously generate one wallet, check it across all supported chains, "
+        "and repeat. When stop is requested, it stops creating new wallets, "
+        "finishes the current check, and drains any remaining unfinished wallets."
     )
 
     def handle(self, *args, **options):
@@ -29,14 +28,6 @@ class Command(BaseCommand):
             self.stdout.write("Another wallet_continuous is already running.")
             return
 
-        stop_requested = threading.Event()
-
-        def handle_signal(signum, frame):
-            stop_requested.set()
-
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
-
         state = ContinuousRunnerState.get()
         Wallet.objects.filter(last_check_status="checking").update(
             last_check_status="retry_pending",
@@ -45,17 +36,29 @@ class Command(BaseCommand):
         state.is_running = True
         state.pid = os.getpid()
         state.current_wallet = ""
+        state.stop_requested = False
         state.last_started = timezone.now()
         state.last_heartbeat = timezone.now()
         state.last_run_status = "running"
-        state.save()
+        state.save(
+            update_fields=[
+                "is_running",
+                "pid",
+                "current_wallet",
+                "stop_requested",
+                "last_started",
+                "last_heartbeat",
+                "last_run_status",
+            ]
+        )
 
         self.stdout.write(f"wallet_continuous started pid={os.getpid()}")
 
+        current_label = None
         try:
-            while not stop_requested.is_set():
+            while True:
                 state = ContinuousRunnerState.get()
-                if not state.is_running:
+                if not state.is_running or state.stop_requested:
                     break
 
                 config = AppConfig.get()
@@ -88,7 +91,7 @@ class Command(BaseCommand):
                 state = ContinuousRunnerState.get()
                 state.current_wallet = label
                 state.last_heartbeat = timezone.now()
-                state.save()
+                state.save(update_fields=["current_wallet", "last_heartbeat"])
                 self.stdout.write(f"created {label}")
 
                 try:
@@ -118,15 +121,80 @@ class Command(BaseCommand):
                 state.last_error = error
                 state.last_run_at = timezone.now()
                 state.last_heartbeat = timezone.now()
-                state.save()
+                state.save(
+                    update_fields=[
+                        "wallets_created",
+                        "wallets_completed",
+                        "wallets_failed",
+                        "last_wallet",
+                        "last_status",
+                        "last_error",
+                        "last_run_at",
+                        "last_heartbeat",
+                    ]
+                )
 
                 self.stdout.write(
                     f"{label}: {status}" + (f" — {error}" if error else "")
                 )
-
-                if stop_requested.is_set():
-                    break
+                current_label = label
                 time.sleep(1)
+
+            incomplete = list(
+                Wallet.objects.filter(
+                    last_check_status__in=[
+                        "never",
+                        "checking",
+                        "retry_pending",
+                        "failed",
+                    ]
+                )
+                .exclude(is_test=True)
+                .exclude(label=current_label or "")
+                .order_by("id")
+            )
+            if incomplete:
+                self.stdout.write(
+                    f"stop requested: no new wallets; draining "
+                    f"{len(incomplete)} unfinished wallet(s)..."
+                )
+                config = AppConfig.get()
+                for wallet in incomplete:
+                    try:
+                        summaries = check_wallets_with_retry(
+                            [wallet],
+                            max_workers=config.check_max_workers,
+                            task_retries=config.check_task_retries,
+                            deferred_retries=config.check_deferred_retries,
+                            deferred_task_retries=config.check_deferred_task_retries,
+                            delay=config.check_retry_delay_seconds,
+                            deferred_delay=config.check_deferred_delay_seconds,
+                        )
+                        summary = summaries[0]
+                        status = summary["status"]
+                        error = summary["error"]
+                    except Exception as exc:
+                        self.stderr.write(f"{wallet.label}: drain error: {exc}")
+                        continue
+                    state = ContinuousRunnerState.get()
+                    state.last_wallet = wallet.label
+                    state.last_status = status
+                    state.last_error = error
+                    state.last_heartbeat = timezone.now()
+                    state.last_run_at = timezone.now()
+                    state.save(
+                        update_fields=[
+                            "last_wallet",
+                            "last_status",
+                            "last_error",
+                            "last_heartbeat",
+                            "last_run_at",
+                        ]
+                    )
+                    self.stdout.write(
+                        f"{wallet.label}: {status}"
+                        + (f" — {error}" if error else "")
+                    )
         finally:
             Wallet.objects.filter(last_check_status="checking").update(
                 last_check_status="retry_pending",
@@ -137,7 +205,16 @@ class Command(BaseCommand):
                 state.is_running = False
                 state.pid = None
                 state.current_wallet = ""
+                state.stop_requested = False
                 state.last_run_status = "stopped"
-                state.save()
+                state.save(
+                    update_fields=[
+                        "is_running",
+                        "pid",
+                        "current_wallet",
+                        "stop_requested",
+                        "last_run_status",
+                    ]
+                )
             lock_file.close()
             self.stdout.write("wallet_continuous stopped")

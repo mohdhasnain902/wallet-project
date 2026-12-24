@@ -389,11 +389,22 @@ def stop_checking(request):
 def start_continuous(request):
     state = ContinuousRunnerState.get()
     if state.is_running and _pid_alive(state.pid):
-        messages.info(request, "Continuous checking is already running.")
+        if state.stop_requested:
+            messages.info(
+                request,
+                "Continuous is finishing existing wallets. Wait for it to stop before starting a new run.",
+            )
+        else:
+            messages.info(request, "Continuous checking is already running.")
         return redirect("dashboard:dashboard")
 
-    if state.pid and not _pid_alive(state.pid):
-        state.pid = None
+    # Clear stale/stopped state before starting a new run.
+    state.is_running = False
+    state.pid = None
+    state.stop_requested = False
+    state.current_wallet = ""
+    state.last_run_status = "idle"
+    state.save()
 
     log_path = Path(settings.BASE_DIR) / "wallet_continuous.log"
     try:
@@ -417,6 +428,7 @@ def start_continuous(request):
     state.is_running = True
     state.pid = process.pid
     state.current_wallet = ""
+    state.stop_requested = False
     state.last_started = timezone.now()
     state.last_heartbeat = timezone.now()
     state.last_run_status = "starting"
@@ -440,31 +452,26 @@ def start_continuous(request):
 @staff_required
 def stop_continuous(request):
     state = ContinuousRunnerState.get()
-    pid = state.pid
-    if pid and _pid_alive(pid):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        for _ in range(20):
-            if not _pid_alive(pid):
-                break
-            time.sleep(0.25)
-        if _pid_alive(pid):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-    Wallet.objects.filter(last_check_status="checking").update(
-        last_check_status="retry_pending",
-        last_check_error="Continuous checking was stopped before finishing.",
-    )
-    state.is_running = False
-    state.pid = None
-    state.current_wallet = ""
-    state.last_run_status = "stopped"
-    state.save()
-    messages.success(request, "Continuous checking stopped.")
+    if state.is_running and _pid_alive(state.pid):
+        if not state.stop_requested:
+            state.stop_requested = True
+            state.last_run_status = "finishing"
+            state.save()
+            messages.success(
+                request,
+                "Stop requested: no new wallets will be created. The runner will finish the current wallet and check the remaining unfinished wallets, then stop.",
+            )
+        else:
+            messages.info(request, "Continuous is already finishing existing wallets.")
+    else:
+        if state.is_running or state.stop_requested:
+            state.is_running = False
+            state.pid = None
+            state.stop_requested = False
+            state.current_wallet = ""
+            state.last_run_status = "idle"
+            state.save()
+        messages.info(request, "Continuous checking is not running.")
     return redirect("dashboard:dashboard")
 
 

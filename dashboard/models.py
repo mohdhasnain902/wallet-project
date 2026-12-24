@@ -211,6 +211,7 @@ class ContinuousRunnerState(models.Model):
 
     id = models.PositiveSmallIntegerField(default=1, primary_key=True)
     is_running = models.BooleanField(default=False)
+    stop_requested = models.BooleanField(default=False)
     pid = models.PositiveIntegerField(null=True, blank=True)
     current_wallet = models.CharField(max_length=200, blank=True)
     last_wallet = models.CharField(max_length=200, blank=True)
