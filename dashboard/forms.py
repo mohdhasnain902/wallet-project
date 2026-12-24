@@ -17,6 +17,7 @@ class AppConfigForm(forms.ModelForm):
             "check_retry_delay_seconds",
             "check_deferred_delay_seconds",
             "wallet_page_size",
+            "account_scan_count",
         )
         widgets = {
             "check_retry_delay_seconds": forms.NumberInput(attrs={"step": "0.1", "min": 0}),

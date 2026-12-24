@@ -68,7 +68,9 @@ class Command(BaseCommand):
                 is_test=False,
                 notes="Generated wallet",
             )
-            for position, derived in enumerate(derive_addresses(normalized)):
+            for position, derived in enumerate(
+                derive_addresses(normalized, config.account_scan_count)
+            ):
                 WalletAddress.objects.create(
                     wallet=wallet,
                     chain=derived.chain,

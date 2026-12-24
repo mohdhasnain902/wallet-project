@@ -1,5 +1,5 @@
 from .derivation import derive_addresses
-from .models import Wallet
+from .models import AppConfig, Wallet
 from .seed_crypto import (
     decrypt_seed,
     is_valid_mnemonic,
@@ -28,6 +28,11 @@ def verify_wallets():
     bad = []
 
     for wallet in Wallet.objects.order_by("id"):
+        if wallet.is_watch_only:
+            # Watch-only wallets have no seed to verify; their addresses are
+            # checked like any other wallet.
+            ok += 1
+            continue
         reasons = []
         try:
             phrase = decrypt_seed(wallet.seed_encrypted)
@@ -43,7 +48,9 @@ def verify_wallets():
             if seed_hash(normalized) != wallet.seed_hash:
                 reasons.append("stored seed hash does not match the decrypted seed")
 
-            derived = derive_addresses(normalized)
+            derived = derive_addresses(
+                normalized, AppConfig.get().account_scan_count
+            )
             derived_set = {
                 (item.chain, item.address, item.path, item.account_index)
                 for item in derived
@@ -52,11 +59,10 @@ def verify_wallets():
                 (wa.chain, wa.address, wa.derivation_path, wa.account_index)
                 for wa in wallet.addresses.all()
             }
-            if derived_set != stored_set:
-                missing = len(derived_set - stored_set)
-                extra = len(stored_set - derived_set)
+            missing = derived_set - stored_set
+            if missing:
                 reasons.append(
-                    f"derived addresses do not match stored rows ({missing} missing, {extra} extra)"
+                    f"derived addresses are missing from stored rows ({len(missing)})"
                 )
         except Exception as exc:
             reasons.append(f"error: {exc}")

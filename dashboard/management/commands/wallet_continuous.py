@@ -78,7 +78,9 @@ class Command(BaseCommand):
                     is_test=False,
                     notes="Continuous wallet",
                 )
-                for position, derived in enumerate(derive_addresses(phrase)):
+                for position, derived in enumerate(
+                    derive_addresses(phrase, config.account_scan_count)
+                ):
                     WalletAddress.objects.create(
                         wallet=wallet,
                         chain=derived.chain,

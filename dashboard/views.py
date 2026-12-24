@@ -543,7 +543,7 @@ def generate_seeds(request):
                 is_test=False,
                 notes="Generated wallet",
             )
-            for derived in derive_addresses(phrase):
+            for derived in derive_addresses(phrase, config.account_scan_count):
                 WalletAddress.objects.get_or_create(
                     wallet=wallet,
                     chain=derived.chain,

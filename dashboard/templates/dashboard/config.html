@@ -31,6 +31,7 @@
       <tr><td>Retry delay</td><td>{{ config.check_retry_delay_seconds }} seconds</td></tr>
       <tr><td>Deferred retry delay</td><td>{{ config.check_deferred_delay_seconds }} seconds</td></tr>
       <tr><td>Dashboard page size</td><td>{{ config.wallet_page_size }}</td></tr>
+      <tr><td>Account indexes per wallet</td><td>{{ config.account_scan_count }} (accounts 0 through {{ config.account_scan_count|add:"-1" }})</td></tr>
       <tr><td>Last updated</td><td>{{ config.updated_at|date:"Y-m-d H:i:s" }}</td></tr>
     </tbody>
   </table>

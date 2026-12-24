@@ -20,6 +20,7 @@ class WalletAddressInline(admin.TabularInline):
 class WalletAdmin(admin.ModelAdmin):
     list_display = (
         "label",
+        "is_watch_only",
         "seed_hash_short",
         "last_check_status",
         "last_checked_at",
@@ -28,7 +29,7 @@ class WalletAdmin(admin.ModelAdmin):
         "reveal_link",
     )
     search_fields = ("label", "seed_hash", "addresses__address")
-    list_filter = ("last_check_status",)
+    list_filter = ("last_check_status", "is_watch_only")
     inlines = [WalletAddressInline]
     actions = ["check_selected_wallets"]
     exclude = ("is_test",)
@@ -80,6 +81,8 @@ class WalletAdmin(admin.ModelAdmin):
     balances_link.short_description = "Balances"
 
     def reveal_link(self, obj):
+        if obj.is_watch_only:
+            return format_html('<span class="muted">Watch-only</span>')
         url = reverse("admin:dashboard_wallet_reveal", args=[obj.pk])
         return format_html('<a href="{}">Reveal seed</a>', url)
 

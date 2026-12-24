@@ -165,7 +165,8 @@
   <h2>Wallets and holdings</h2>
   <p class="muted tiny" style="margin:0 0 12px">
     Each row is one seed phrase. Holdings combine every address and chain for that seed.
-    Seeds are hidden until you press Reveal seed. Checking is read-only and does not move funds.
+    Seeds are hidden until you press Reveal seed. Watch-only rows have no seed;
+    they track addresses you imported. Checking is read-only and does not move funds.
   </p>
 
   {% if rows %}
@@ -186,8 +187,12 @@
               <td>
                 <div class="label">{{ row.wallet.label }}</div>
                 <div class="pill-row" style="margin-top:4px">
-                  <span class="hash">{{ row.seed_hash_short }}</span>
-                  <a href="{% url 'dashboard:reveal' row.wallet.id %}">Reveal seed</a>
+                  {% if row.wallet.is_watch_only %}
+                    <span class="pill">Watch-only</span>
+                  {% else %}
+                    <span class="hash">{{ row.seed_hash_short }}</span>
+                    <a href="{% url 'dashboard:reveal' row.wallet.id %}">Reveal seed</a>
+                  {% endif %}
                 </div>
               </td>
               <td>

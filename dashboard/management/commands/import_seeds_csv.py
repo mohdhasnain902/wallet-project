@@ -5,7 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from dashboard.checking import Checker
 from dashboard.derivation import derive_addresses
-from dashboard.models import Wallet, WalletAddress
+from dashboard.models import AppConfig, Wallet, WalletAddress
 from dashboard.seed_crypto import (
     encrypt_seed,
     is_valid_mnemonic,
@@ -68,6 +68,7 @@ class Command(BaseCommand):
 
             checker = Checker()
             checker.fetch_prices()
+            config = AppConfig.get()
 
             created = 0
             updated = 0
@@ -111,7 +112,7 @@ class Command(BaseCommand):
                     )
                     created += 1
 
-                for derived in derive_addresses(phrase):
+                for derived in derive_addresses(phrase, config.account_scan_count):
                     WalletAddress.objects.get_or_create(
                         wallet=wallet,
                         chain=derived.chain,

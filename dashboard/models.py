@@ -8,6 +8,9 @@ class Wallet(models.Model):
     # SHA-256 of the normalized phrase, used for de-duplication only.
     seed_hash = models.CharField(max_length=64, blank=True, db_index=True)
     is_test = models.BooleanField(default=False)
+    # True for watch-only wallets created from an imported address; they have
+    # no seed and are checked like any other wallet.
+    is_watch_only = models.BooleanField(default=False)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     last_checked_at = models.DateTimeField(null=True, blank=True)
@@ -190,6 +193,13 @@ class AppConfig(models.Model):
     wallet_page_size = models.PositiveIntegerField(
         default=50,
         help_text="Number of wallets shown per dashboard page.",
+    )
+    account_scan_count = models.PositiveIntegerField(
+        default=1,
+        help_text=(
+            "How many BIP44 account indexes to derive and check per wallet. "
+            "1 means account 0 only; 5 means accounts 0 through 4."
+        ),
     )
     updated_at = models.DateTimeField(auto_now=True)
 
