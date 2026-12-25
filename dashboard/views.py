@@ -92,6 +92,14 @@ def _status_class(status):
     }.get(status, "muted")
 
 
+def _csv_text(value):
+    """Neutralize CSV formula injection for text cells."""
+    text = "" if value is None else str(value)
+    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text
+    return text
+
+
 def _display_amount(amount, asset):
     if amount is None:
         return "-"
@@ -421,10 +429,10 @@ def export_csv(request):
         wallet = balance.wallet_address.wallet
         writer.writerow(
             [
-                wallet.label,
+                _csv_text(wallet.label),
                 "yes" if wallet.is_watch_only else "no",
-                balance.chain,
-                balance.asset,
+                _csv_text(balance.chain),
+                _csv_text(balance.asset),
                 "" if balance.amount is None else f"{balance.amount:.18f}",
                 "" if balance.usd is None else f"{balance.usd:.2f}",
                 balance.status,

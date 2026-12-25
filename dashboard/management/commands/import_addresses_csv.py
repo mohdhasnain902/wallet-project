@@ -85,23 +85,8 @@ class Command(BaseCommand):
                     )
                     continue
 
-                wallet, wallet_created = Wallet.objects.get_or_create(
-                    label=label,
-                    defaults={
-                        "seed_encrypted": "",
-                        "seed_hash": "",
-                        "is_test": False,
-                        "is_watch_only": True,
-                        "notes": "Imported address",
-                    },
-                )
-                if wallet_created:
-                    created_wallets += 1
-
                 try:
-                    account_index = int(
-                        row.get(index_key) or 0
-                    )
+                    account_index = int(row.get(index_key) or 0)
                 except (TypeError, ValueError):
                     invalid += 1
                     self.stderr.write(
@@ -118,6 +103,19 @@ class Command(BaseCommand):
                 defaults = {"account_index": account_index}
                 if path_key and (row.get(path_key) or "").strip():
                     defaults["derivation_path"] = row.get(path_key).strip()
+
+                wallet, wallet_created = Wallet.objects.get_or_create(
+                    label=label,
+                    defaults={
+                        "seed_encrypted": "",
+                        "seed_hash": "",
+                        "is_test": False,
+                        "is_watch_only": True,
+                        "notes": "Imported address",
+                    },
+                )
+                if wallet_created:
+                    created_wallets += 1
                 if not wallet.addresses.exists():
                     defaults["is_primary"] = True
 

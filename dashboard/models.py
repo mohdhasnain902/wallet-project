@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.validators import MinValueValidator
 from django.utils import timezone
 
 
@@ -229,6 +230,7 @@ class AppConfig(models.Model):
     )
     account_scan_count = models.PositiveIntegerField(
         default=1,
+        validators=[MinValueValidator(1)],
         help_text=(
             "How many BIP44 account indexes to derive and check per wallet. "
             "1 means account 0 only; 5 means accounts 0 through 4."

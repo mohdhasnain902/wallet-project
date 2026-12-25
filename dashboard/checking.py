@@ -65,6 +65,17 @@ EVM_CHAINS = {
     },
 }
 
+NATIVE_PRICES = {
+    "ethereum": "ETH",
+    "bsc": "BNB",
+    "polygon": "POL",
+    "arbitrum": "ETH",
+    "optimism": "ETH",
+    "base": "ETH",
+    "avalanche": "AVAX",
+    "fantom": "FTM",
+}
+
 TOKEN_CONTRACTS = {
     "ethereum": [
         ("USDT", "0xdAC17F958D2ee523a2206206994597C13D831ec7"),
@@ -204,7 +215,12 @@ class Checker:
             return Row(0, chain, asset, None, status, None)
         if amount == 0:
             return Row(0, chain, asset, amount, "ok", Decimal("0.00"))
-        price = self.prices.get(PRICE_IDS.get(asset))
+        # Native EVM amounts are stored as "native" but are priced under the
+        # chain's native symbol (ETH, etc.).
+        price_asset = NATIVE_PRICES.get(chain, asset) if asset == "native" else asset
+        price = self.prices.get(price_asset)
+        if price is None:
+            price = self.prices.get(PRICE_IDS.get(price_asset))
         if price is None:
             if status == "ok":
                 status = "price_missing"
@@ -412,10 +428,14 @@ class Checker:
             data = resp.json()
             if data.get("error"):
                 raise Exception(data["error"].get("message", "Solana RPC error"))
-            result = data.get("result", [])
-            # Some RPC versions return {"context":..., "value":[...]};
-            # others return the account list directly.
-            accounts = result.get("value", []) if isinstance(result, dict) else result
+            if isinstance(data, list):
+                accounts = data
+            elif isinstance(data.get("result"), dict):
+                accounts = data["result"].get("value", [])
+            elif isinstance(data, dict) and "value" in data:
+                accounts = data["value"]
+            else:
+                accounts = data.get("result", [])
             for account in accounts:
                 info = account["account"]["data"]["parsed"]["info"]
                 token_amount = info.get("tokenAmount", {})

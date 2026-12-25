@@ -38,6 +38,9 @@
         {% if result.kind == "seed" %}
           <tr><td>New wallets</td><td>{{ result.created }}</td></tr>
           <tr><td>Existing wallets updated</td><td>{{ result.updated }}</td></tr>
+          {% if result.converted %}
+            <tr><td>Converted watch-only wallets</td><td>{{ result.converted }}</td></tr>
+          {% endif %}
         {% else %}
           <tr><td>New wallets</td><td>{{ result.created_wallets }}</td></tr>
           <tr><td>New addresses</td><td>{{ result.added_addresses }}</td></tr>

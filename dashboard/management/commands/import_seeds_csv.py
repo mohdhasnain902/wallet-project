@@ -5,6 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from dashboard.checking import Checker
 from dashboard.derivation import derive_addresses
+from dashboard.imports import ensure_seed_wallet
 from dashboard.models import AppConfig, Wallet, WalletAddress
 from dashboard.seed_crypto import (
     encrypt_seed,
@@ -66,12 +67,15 @@ class Command(BaseCommand):
                     "phrase, or mnemonic."
                 )
 
-            checker = Checker()
-            checker.fetch_prices()
+            checker = None
+            if not options["no_check"]:
+                checker = Checker()
+                checker.fetch_prices()
             config = AppConfig.get()
 
             created = 0
             updated = 0
+            converted = 0
             invalid = 0
             checked = 0
 
@@ -92,36 +96,13 @@ class Command(BaseCommand):
                     self.stderr.write(f"line {line_number}: invalid mnemonic")
                     continue
 
-                phrase_hash = seed_hash(phrase)
-                wallet = Wallet.objects.filter(seed_hash=phrase_hash).first()
-                if wallet:
-                    updated += 1
-                    if not wallet.seed_encrypted:
-                        wallet.seed_encrypted = encrypt_seed(phrase)
-                        wallet.seed_hash = phrase_hash
-                        wallet.save(update_fields=["seed_encrypted", "seed_hash"])
-                    if label and wallet.label != label:
-                        wallet.label = label
-                        wallet.save(update_fields=["label"])
-                else:
-                    wallet = Wallet.objects.create(
-                        label=label,
-                        seed_encrypted=encrypt_seed(phrase),
-                        seed_hash=phrase_hash,
-                        is_test=False,
-                    )
+                wallet, action = ensure_seed_wallet(phrase, label, config)
+                if action == "created":
                     created += 1
-
-                for derived in derive_addresses(phrase, config.account_scan_count):
-                    WalletAddress.objects.get_or_create(
-                        wallet=wallet,
-                        chain=derived.chain,
-                        address=derived.address,
-                        defaults={
-                            "derivation_path": derived.path,
-                            "account_index": derived.account_index,
-                        },
-                    )
+                elif action == "converted":
+                    converted += 1
+                else:
+                    updated += 1
 
                 if not options["no_check"]:
                     checker.check_wallet(wallet)
@@ -132,6 +113,7 @@ class Command(BaseCommand):
         self.stdout.write("=" * 70)
         self.stdout.write(f"Created wallets : {created}")
         self.stdout.write(f"Existing wallets: {updated}")
+        self.stdout.write(f"Converted       : {converted}")
         self.stdout.write(f"Invalid/empty    : {invalid}")
         self.stdout.write(f"Checked          : {checked}")
         if invalid:
