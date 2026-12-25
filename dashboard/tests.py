@@ -1481,6 +1481,75 @@ class EdgeCaseCheckingTests(WalletTestMixin, TestCase):
         self.assertIsNone(rows[1].amount)
         self.assertEqual(rows[1].status, "error")
 
+    def test_native_price_symbols_per_chain(self):
+        checker = Checker()
+        checker.prices = {
+            "BNB": Decimal("500"),
+            "POL": Decimal("1"),
+            "AVAX": Decimal("30"),
+        }
+        for chain, symbol, price in (
+            ("bsc", "BNB", "500"),
+            ("polygon", "POL", "1"),
+            ("avalanche", "AVAX", "30"),
+        ):
+            row = checker._row(chain, "native", Decimal("1"))
+            self.assertEqual(row.asset, "native")
+            self.assertEqual(row.status, "ok")
+            self.assertEqual(row.usd, Decimal(price))
+
+    def test_check_solana_result_value_shape(self):
+        class Resp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self.payload = payload
+
+            def json(self):
+                return self.payload
+
+        wallet = self.make_wallet(
+            "SOL result value",
+            watch_only=True,
+            address_rows=[("solana", "So1ana", "", 0)],
+        )
+        wa = wallet.addresses.get()
+
+        def post(url, **kwargs):
+            payload = kwargs.get("json") or {}
+            if payload.get("method") == "getBalance":
+                return Resp(200, {"result": {"value": 500_000_000}})
+            return Resp(
+                200,
+                {
+                    "result": {
+                        "value": [
+                            {
+                                "account": {
+                                    "data": {
+                                        "parsed": {
+                                            "info": {
+                                                "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                                                "tokenAmount": {
+                                                    "decimals": 6,
+                                                    "amount": "4000000",
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                },
+            )
+
+        checker = Checker()
+        with patch("dashboard.checking.requests.post", side_effect=post):
+            rows = checker._check_solana(wa)
+        self.assertEqual(rows[0].amount, Decimal("0.5"))
+        self.assertEqual(rows[1].asset, "USDC")
+        self.assertEqual(rows[1].amount, Decimal("4"))
+
     def test_check_solana_dict_token_result(self):
         class Resp:
             def __init__(self, status_code, payload):
