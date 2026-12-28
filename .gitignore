@@ -1,13 +1,34 @@
 # Secrets and local data
 .env
-.env.dashboard
+.env.*
+!.env.example
 db.sqlite3
+*.sqlite
 *.sqlite3
+*.db
 *.log
+
+# Credentials and key material
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa*
+id_ed25519*
+.netrc
+.npmrc
+.aws/
+credentials*
+secrets/
 
 # Seed/result data
 *.csv
 *.json
+
+# Local backups that may contain plaintext seeds
+wallet_clear_backup_*/
 
 # Python
 __pycache__/
