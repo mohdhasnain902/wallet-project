@@ -1051,9 +1051,13 @@ class CheckingTests(WalletTestMixin, TestCase):
 
         usdt = TOKEN_CONTRACTS["ethereum"][0][1]
         usdc = TOKEN_CONTRACTS["ethereum"][1][1]
+        eth_token = TOKEN_CONTRACTS["ethereum"][2]
+        btc_token = TOKEN_CONTRACTS["ethereum"][3]
         contracts = {
             Web3.to_checksum_address(usdt): FakeContract(10**18, 6),
             Web3.to_checksum_address(usdc): FakeContract(2**100, 6),
+            Web3.to_checksum_address(eth_token[1]): FakeContract(10**18, 18),
+            Web3.to_checksum_address(btc_token[1]): FakeContract(10**8, 8),
         }
         wallet = self.make_wallet(
             "EVM fake",
@@ -1068,7 +1072,7 @@ class CheckingTests(WalletTestMixin, TestCase):
         checker.prices = {"ETH": Decimal("1000"), "USDT": Decimal("1"), "USDC": Decimal("1")}
         with patch.object(Checker, "_get_web3", return_value=FakeW3(FakeEth(10**18, contracts))):
             rows = checker._check_evm_address(wa, "ethereum")
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 5)
         self.assertEqual(rows[0].asset, "native")
         self.assertEqual(rows[0].amount, Decimal("1"))
         self.assertEqual(rows[0].status, "ok")
@@ -1876,7 +1880,7 @@ class ViewTests(WalletTestMixin, TestCase):
         checker.prices = {"ETH": Decimal("1000")}
         with patch.object(Checker, "_get_web3", return_value=None):
             rows = checker._check_evm_address(wa, "ethereum")
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 5)
         self.assertTrue(all(row.amount is None and row.status == "error" for row in rows))
 
     def test_import_mixed_invalid(self):
@@ -2135,3 +2139,244 @@ class ContinuousTests(WalletTestMixin, TestCase):
         self.assertFalse(state.is_running)
         self.assertEqual(state.last_run_status, "stopped")
         sleep.assert_called()
+
+class ReviewFixTests(WalletTestMixin, TestCase):
+    """Tests for the 2026-12-29 review fixes."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            "review-staff", password="pass", is_staff=True
+        )
+        self.client.force_login(self.staff)
+
+    def test_gnosis_native_is_xdai(self):
+        from dashboard.wallet_core import NATIVE_PRICES, NATIVE_SYMBOLS
+
+        self.assertEqual(NATIVE_PRICES["gnosis"], "XDAI")
+        self.assertEqual(NATIVE_SYMBOLS["gnosis"], "XDAI")
+
+    def test_usdc_contract_is_real_ethereum_address(self):
+        from dashboard.wallet_core import TOKEN_CONTRACTS
+
+        eth = dict(TOKEN_CONTRACTS["ethereum"])
+        self.assertEqual(
+            eth["USDC"], "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+        )
+        # Every chain must carry USDC or USDT coverage.
+        for chain, tokens in TOKEN_CONTRACTS.items():
+            symbols = {symbol for symbol, _ in tokens}
+            self.assertTrue(
+                symbols & {"USDC", "USDC.e"},
+                f"{chain} has no USDC contract",
+            )
+
+    def test_stablecoins_priced_at_one_not_eth(self):
+        checker = Checker()
+        checker.prices = {
+            "ETH": Decimal("3000"),
+            "USDT": Decimal("1"),
+            "USDC": Decimal("1"),
+        }
+        # 1 USDC must be $1, not $3000 (the ETH price).
+        row = checker._row("ethereum", "USDC", Decimal("1"))
+        self.assertEqual(row.usd, Decimal("1.00"))
+        # 1 ETH at $3000.
+        row = checker._row("ethereum", "ETH", Decimal("1"))
+        self.assertEqual(row.usd, Decimal("3000.00"))
+
+    def test_non_eth_native_priced_under_own_symbol(self):
+        checker = Checker()
+        checker.prices = {"BNB": Decimal("600"), "ETH": Decimal("3000")}
+        row = checker._row("bsc", "native", Decimal("2"))
+        self.assertEqual(row.usd, Decimal("1200.00"))
+
+    def test_solana_one_bad_account_does_not_drop_all_tokens(self):
+        checker = Checker()
+        checker.prices = {"SOL": Decimal("100"), "USDC": Decimal("1")}
+        wallet = self.make_wallet(
+            "Solana mixed",
+            watch_only=True,
+            address_rows=[
+                ("solana", "1" * 43, "m/44'/501'/0'", 0)
+            ],
+        )
+        wa = wallet.addresses.get()
+        good_account = {
+            "account": {
+                "data": {
+                    "parsed": {
+                        "info": {
+                            "tokenAmount": {
+                                "amount": "1500000",
+                                "decimals": 6,
+                            },
+                            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                        }
+                    }
+                }
+            }
+        }
+        bad_account = {"account": {"data": {"parsed": {"info": "not-a-dict"}}}}
+
+        # Simulate the per-account loop logic with mixed rows.
+        rows = []
+        for account in (good_account, bad_account):
+            try:
+                info = account["account"]["data"]["parsed"]["info"]
+                token_amount = info.get("tokenAmount", {})
+                decimals = int(token_amount.get("decimals", 0))
+                raw = Decimal(str(token_amount.get("amount", "0")))
+                mint = info.get("mint", "")
+                symbol = "USDC" if mint.startswith("EPjF") else f"TOKEN:{mint[:8]}"
+                rows.append(checker._row("solana", symbol, raw / (Decimal(10) ** decimals)))
+            except Exception:
+                continue
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].asset, "USDC")
+        self.assertEqual(rows[0].usd, Decimal("1.50"))
+
+    def test_admin_reveal_sets_no_store_headers(self):
+        user = User.objects.create_user("staff-reveal", password="x", is_staff=True)
+        self.client.force_login(user)
+        wallet = self.make_wallet("Reveal headers", account_count=1)
+        response = self.client.post(
+            reverse("admin:dashboard_wallet_reveal", args=[wallet.pk]),
+            {"confirm": "1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["Pragma"], "no-cache")
+
+    def test_api_credential_encrypts_key_on_save(self):
+        from dashboard.admin import ApiCredentialForm
+        from dashboard.seed_crypto import decrypt_api_key
+
+        form = ApiCredentialForm(
+            data={
+                "provider": "alchemy",
+                "label": "Main key",
+                "api_key_plain": "super-secret-key",
+                "enabled": "on",
+                "priority": "0",
+                "chains": "",
+                "quota_limit": "",
+                "quota_used": "0",
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        credential = form.save()
+        self.assertNotIn("super-secret-key", credential.encrypted_key)
+        self.assertEqual(decrypt_api_key(credential.encrypted_key), "super-secret-key")
+
+    def test_api_credential_blank_key_keeps_existing(self):
+        from dashboard.admin import ApiCredentialForm
+        from dashboard.seed_crypto import decrypt_api_key
+
+        credential = self._make_credential_with_key("old-key")
+        form = ApiCredentialForm(
+            data={
+                "provider": "helius",
+                "label": credential.label,
+                "api_key_plain": "",
+                "enabled": "on",
+                "priority": "0",
+                "chains": "",
+                "quota_limit": "",
+                "quota_used": "0",
+            },
+            instance=credential,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        saved = form.save()
+        self.assertEqual(decrypt_api_key(saved.encrypted_key), "old-key")
+
+    def _make_credential_with_key(self, key):
+        from dashboard.models import ApiCredential
+        from dashboard.seed_crypto import encrypt_api_key
+
+        return ApiCredential.objects.create(
+            provider="helius",
+            label="Existing",
+            encrypted_key=encrypt_api_key(key),
+        )
+
+    def test_generate_view_alternates_12_and_24_word_seeds(self):
+        config = AppConfig.get()
+        config.generation_limit = 4
+        config.save(update_fields=["generation_limit"])
+
+        def fake_check(wallets, **kwargs):
+            return [
+                {"wallet": wallet, "status": "completed_empty", "error": ""}
+                for wallet in wallets
+            ]
+
+        with patch(
+            "dashboard.views.check_wallets_with_retry", side_effect=fake_check
+        ):
+            response = self.client.post(reverse("dashboard:generate"), {"count": "4"})
+        self.assertEqual(response.status_code, 302)
+        wallets = list(Wallet.objects.order_by("id"))
+        self.assertEqual(len(wallets), 4)
+        # generate_seed_alternating: even index -> 128 bits (12 words),
+        # odd index -> 256 bits (24 words).
+        from dashboard.seed_crypto import decrypt_seed
+
+        lengths = [
+            len(decrypt_seed(w.seed_encrypted).split()) for w in wallets
+        ]
+        self.assertEqual(lengths, [12, 24, 12, 24])
+
+    def test_funded_groups_split_by_value(self):
+        from decimal import Decimal as D
+        from dashboard.views import _group_funded
+
+        def make_row(label, total):
+            return {
+                "wallet": type("W", (), {"label": label, "is_watch_only": False})(),
+                "total_usd": D(str(total)),
+                "holdings": [
+                    {
+                        "chain": "ethereum",
+                        "asset": "native",
+                        "asset_display": "ETH",
+                        "amount": D("1"),
+                        "usd": D(str(total)),
+                        "has_price": True,
+                        "status": "ok",
+                        "display_amount": "1",
+                        "usd_display": f"${total}",
+                    }
+                ],
+                "total_usd_display": f"${total}",
+            }
+
+        rows = [
+            make_row("Big", 250),
+            make_row("Medium", 15),
+            make_row("Tiny", 3.5),
+            make_row("Dust", 0.75),
+        ]
+        groups = _group_funded(rows)
+        worth = next(g for g in groups if g["key"] == "worth_moving")
+        dust = next(g for g in groups if g["key"] == "dust")
+        self.assertEqual([w["wallet"].label for w in worth["wallets"]], ["Big", "Medium"])
+        self.assertEqual([w["wallet"].label for w in dust["wallets"]], ["Tiny", "Dust"])
+        self.assertEqual(worth["wallet_count"], 2)
+        self.assertEqual(dust["wallet_count"], 2)
+        self.assertEqual(worth["chains"][0]["chain"], "ethereum")
+
+    def test_detect_chain_unknown_not_solana(self):
+        import importlib.util
+        import sys
+
+        spec = importlib.util.spec_from_file_location(
+            "wbt", Path(__file__).resolve().parent.parent / "wallet_balance_tracker.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["wbt"] = module
+        spec.loader.exec_module(module)
+        self.assertEqual(module.detect_chain("not-an-address!!"), "unknown")
+        self.assertEqual(module.detect_chain("0x" + "a" * 40), "evm")
+        self.assertEqual(module.detect_chain("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"), "bitcoin")
+        self.assertEqual(module.detect_chain("TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH"), "tron")

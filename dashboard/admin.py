@@ -1,4 +1,6 @@
+from django import forms
 from django.contrib import admin
+from django.db import models
 from django.db.models import Sum
 from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
@@ -6,7 +8,7 @@ from django.utils.html import format_html
 
 from .checking_parallel import check_wallets_with_retry
 from .models import AppConfig, ApiCredential, Balance, Wallet, WalletAddress
-from .seed_crypto import decrypt_seed
+from .seed_crypto import decrypt_api_key, decrypt_seed, encrypt_api_key
 
 
 class WalletAddressInline(admin.TabularInline):
@@ -48,16 +50,21 @@ class WalletAdmin(admin.ModelAdmin):
         wallet = get_object_or_404(Wallet, pk=object_id)
         if request.method == "POST" and request.POST.get("confirm"):
             seed = decrypt_seed(wallet.seed_encrypted) if wallet.seed_encrypted else ""
-            return render(
+            response = render(
                 request,
                 "admin/dashboard/reveal.html",
                 {"wallet": wallet, "seed": seed},
             )
-        return render(
-            request,
-            "admin/dashboard/reveal_confirm.html",
-            {"wallet": wallet},
-        )
+        else:
+            response = render(
+                request,
+                "admin/dashboard/reveal_confirm.html",
+                {"wallet": wallet},
+            )
+        # Decrypted seeds must not be cached by browsers or proxies.
+        response["Cache-Control"] = "no-store, max-age=0"
+        response["Pragma"] = "no-cache"
+        return response
 
     def seed_hash_short(self, obj):
         return obj.seed_hash[:10] if obj.seed_hash else "-"
@@ -139,8 +146,45 @@ class BalanceAdmin(admin.ModelAdmin):
     search_fields = ("wallet_address__wallet__label", "asset")
 
 
+class ApiCredentialForm(forms.ModelForm):
+    """Form for ApiCredential with a plain-text key input.
+
+    The key is encrypted on save into encrypted_key; the raw value is
+    never stored or redisplayed.
+    """
+
+    api_key_plain = forms.CharField(
+        required=False,
+        label="API key",
+        help_text="Stored encrypted (Fernet). Leave blank to keep the existing key.",
+    )
+
+    class Meta:
+        model = ApiCredential
+        fields = (
+            "provider",
+            "label",
+            "api_key_plain",
+            "enabled",
+            "priority",
+            "chains",
+            "quota_limit",
+            "quota_used",
+        )
+
+    def save(self, commit=True):
+        credential = super().save(commit=False)
+        raw = self.cleaned_data.get("api_key_plain") or ""
+        if raw:
+            credential.encrypted_key = encrypt_api_key(raw)
+        if commit:
+            credential.save()
+        return credential
+
+
 @admin.register(ApiCredential)
 class ApiCredentialAdmin(admin.ModelAdmin):
+    form = ApiCredentialForm
     list_display = (
         "provider",
         "label",
@@ -152,7 +196,22 @@ class ApiCredentialAdmin(admin.ModelAdmin):
     )
     list_filter = ("provider", "enabled")
     search_fields = ("label",)
-    readonly_fields = ("encrypted_key",)
+    fields = (
+        "provider",
+        "label",
+        "api_key_plain",
+        "enabled",
+        "priority",
+        "chains",
+        "quota_limit",
+        "quota_used",
+    )
 
     def has_add_permission(self, request):
         return True
+
+    def encrypted_key_display(self, obj):
+        """Show whether a key is stored, without revealing it."""
+        return "stored (encrypted)" if obj.encrypted_key else "not set"
+
+    encrypted_key_display.short_description = "API key"

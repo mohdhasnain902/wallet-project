@@ -20,6 +20,7 @@ from .checking_parallel import check_wallets_with_retry
 from .derivation import derive_addresses
 from .forms import AppConfigForm
 from .imports import detect_csv_kind, import_address_csv, import_seed_csv
+from .wallet_core import NATIVE_SYMBOLS, display_decimals
 from .models import (
     AppConfig,
     Balance,
@@ -29,7 +30,12 @@ from .models import (
     Wallet,
     WalletAddress,
 )
-from .seed_crypto import decrypt_seed, encrypt_seed, generate_seed, seed_hash
+from .seed_crypto import (
+    decrypt_seed,
+    encrypt_seed,
+    generate_seed_alternating,
+    seed_hash,
+)
 from .verification import verify_wallets
 
 staff_required = user_passes_test(
@@ -48,18 +54,9 @@ def _pid_alive(pid):
         return False
 
 
-NATIVE_SYMBOLS = {
-    "ethereum": "ETH",
-    "bsc": "BNB",
-    "polygon": "POL",
-    "arbitrum": "ETH",
-    "optimism": "ETH",
-    "base": "ETH",
-    "avalanche": "AVAX",
-    "gnosis": "GLMR",
-    "ronin": "RON",
-    "fantom": "FTM",
-}
+# USD value at or above which a funded wallet counts as "worth moving";
+# anything with crypto below this is grouped as "dust".
+WORTH_MOVING_USD = Decimal("10")
 
 
 def _status_label(status):
@@ -103,19 +100,7 @@ def _csv_text(value):
 def _display_amount(amount, asset):
     if amount is None:
         return "-"
-    asset = (asset or "").upper()
-    if asset in {"USDT", "USDC", "USDT.e", "USDC.e"}:
-        decimals = 2
-    elif asset in {"BTC", "BTCB", "WBTC", "RBTC"}:
-        decimals = 8
-    elif asset in {"ETH", "MATIC", "POL", "AVAX", "GLMR", "RON", "FTM"}:
-        decimals = 6
-    elif asset == "TRX":
-        decimals = 3
-    elif asset == "SOL":
-        decimals = 4
-    else:
-        decimals = 6
+    decimals = display_decimals(asset)
     text = f"{amount:,.{decimals}f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
@@ -221,6 +206,62 @@ def _build_rows(wallets_qs=None):
     return rows
 
 
+def _group_funded(rows):
+    """Group funded wallets by value: worth-moving (>= $10) vs dust.
+
+    Within each group, chains are broken out with per-chain totals and counts.
+    """
+    groups = {
+        "worth_moving": [],
+        "dust": [],
+    }
+    for row in rows:
+        if row["total_usd"] > 0:
+            groups["worth_moving" if row["total_usd"] >= WORTH_MOVING_USD else "dust"].append(row)
+
+    result = []
+    for key, label, description in (
+        (
+            "worth_moving",
+            "Worth moving",
+            f"Funded wallets valued at ${WORTH_MOVING_USD:,.0f} or more — these are the ones worth sweeping into your own wallet.",
+        ),
+        (
+            "dust",
+            "Dust",
+            "Funded wallets under $10 — small balances, still yours to claim.",
+        ),
+    ):
+        wallets = groups[key]
+        chain_totals = {}
+        for row in wallets:
+            for item in row["holdings"]:
+                entry = chain_totals.setdefault(
+                    item["chain"],
+                    {"chain": item["chain"], "total_usd": Decimal("0"), "positions": 0},
+                )
+                if item["has_price"]:
+                    entry["total_usd"] += item["usd"]
+                entry["positions"] += 1
+        chains = sorted(
+            chain_totals.values(), key=lambda item: item["total_usd"], reverse=True
+        )
+        for item in chains:
+            item["total_usd_display"] = f"${item['total_usd']:,.2f}"
+        result.append(
+            {
+                "key": key,
+                "label": label,
+                "description": description,
+                "wallets": wallets,
+                "wallet_count": len(wallets),
+                "group_total": sum((row["total_usd"] for row in wallets), Decimal("0")),
+                "chains": chains,
+            }
+        )
+    return result
+
+
 @staff_required
 def dashboard_view(request):
     state = RunnerState.get()
@@ -274,6 +315,10 @@ def dashboard_view(request):
         if row["wallet"].last_check_status == "checking"
     )
     grand_total = sum((row["total_usd"] for row in all_rows), Decimal("0"))
+
+    funded_groups = _group_funded(all_rows)
+    worth_moving_count = funded_groups[0]["wallet_count"]
+    dust_count = funded_groups[1]["wallet_count"]
 
     chain_totals_map = {}
     for row in all_rows:
@@ -336,6 +381,10 @@ def dashboard_view(request):
         "grand_total": grand_total,
         "grand_total_display": f"${grand_total:,.2f}",
         "chain_totals": chain_totals,
+        "funded_groups": funded_groups,
+        "worth_moving_count": worth_moving_count,
+        "dust_count": dust_count,
+        "worth_moving_threshold": WORTH_MOVING_USD,
         "generation_limit": config.generation_limit,
         "max_generation": config.generation_limit,
     }
@@ -718,7 +767,8 @@ def generate_seeds(request):
         stamp = timezone.now().strftime("%Y%m%d-%H%M%S-%f")
         created = []
         for index in range(1, count + 1):
-            phrase = generate_seed(128)
+            # Alternate 12-word and 24-word seeds across the batch.
+            phrase = generate_seed_alternating(index - 1)
             wallet = Wallet.objects.create(
                 label=f"GEN-{stamp}-{index:02d}",
                 seed_encrypted=encrypt_seed(phrase),

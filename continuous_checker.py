@@ -14,17 +14,11 @@ import signal
 import time
 from pathlib import Path
 
-# Add project to path
-sys.path.insert(0, "/mnt/data/Hermes/wallet project")
+# Make the project root importable regardless of where the script is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from wallet_checker_class import WalletChecker
-
-try:
-    from mnemonic import Mnemonic
-except ImportError:
-    import subprocess
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "mnemonic"])
-    from mnemonic import Mnemonic
+from mnemonic import Mnemonic
 
 
 SEEDS_CSV = "seeds.csv"
@@ -32,8 +26,10 @@ RESULTS_CSV = "results.csv"
 
 
 def generate_seed_phrase() -> str:
+    """Generate a BIP39 English phrase, alternating 12-word and 24-word."""
     mnemo = Mnemonic("english")
-    entropy = os.urandom(16)
+    generate_seed_phrase.counter = getattr(generate_seed_phrase, "counter", 0) + 1
+    entropy = os.urandom(16 if generate_seed_phrase.counter % 2 == 1 else 32)
     return mnemo.to_mnemonic(entropy)
 
 
@@ -44,6 +40,7 @@ def init_csv_files():
         with open(SEEDS_CSV, 'w', newline='', encoding='utf-8') as f:
             writer = csv.writer(f)
             writer.writerow(['index', 'seed_phrase'])
+        os.chmod(SEEDS_CSV, 0o600)
     
     # results.csv
     if not Path(RESULTS_CSV).exists():
@@ -53,6 +50,7 @@ def init_csv_files():
                 "seed_phrase", "platform", "derivation_path", "address",
                 "chain", "balance_native", "balance_usd", "error", "token_symbol"
             ])
+        os.chmod(RESULTS_CSV, 0o600)
 
 
 def get_next_seed_index():
@@ -150,7 +148,7 @@ def main():
                 if summary.addresses_with_balance > 0:
                     print(f"  *** #{phrase_count} FOUND BALANCE: ${summary.total_usd_value:,.2f} ***")
                     for r in summary.balances:
-                        if r.balance_native > 0 and not r.error:
+                        if (r.balance_native or 0) > 0 and not r.error:
                             token = f" ({r.token_symbol})" if r.token_symbol else ""
                             print(f"      {r.platform}{token} | {r.chain} | {r.address} | ${r.balance_usd:,.2f}")
                 elif not args.quiet:

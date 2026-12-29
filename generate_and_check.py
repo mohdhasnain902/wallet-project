@@ -9,24 +9,26 @@ import os
 import sys
 from pathlib import Path
 
-# Add project to path
-sys.path.insert(0, "/mnt/data/Hermes/wallet project")
+# Make the project root importable regardless of where the script is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from wallet_checker_class import WalletChecker
-
-try:
-    from mnemonic import Mnemonic
-except ImportError:
-    import subprocess
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "mnemonic"])
-    from mnemonic import Mnemonic
+from mnemonic import Mnemonic
 
 
 def generate_seed_phrase() -> str:
-    """Generate a single BIP39 12-word English seed phrase."""
+    """Generate a single BIP39 English seed phrase.
+
+    Alternates between 12-word (128-bit) and 24-word (256-bit) entropy.
+    """
     mnemo = Mnemonic("english")
-    entropy = os.urandom(16)  # 128 bits
+    entropy = os.urandom(16 if generate_seed_phrase.counter % 2 == 0 else 32)
+    generate_seed_phrase.counter += 1
     return mnemo.to_mnemonic(entropy)
+
+
+# Alternating entropy size for consecutive generations.
+generate_seed_phrase.counter = 0
 
 
 def append_seeds_csv(filepath: str, phrases: list):
@@ -77,7 +79,7 @@ def append_funded_csv(filepath: str, summaries, min_usd: float):
             writer.writeheader()
         for summary in summaries:
             for r in summary.balances:
-                if r.balance_native > 0 and not r.error and (r.balance_usd or 0) >= min_usd:
+                if (r.balance_native or 0) > 0 and not r.error and (r.balance_usd or 0) >= min_usd:
                     writer.writerow(r.to_dict())
 
 
@@ -96,8 +98,17 @@ def main():
     parser.add_argument('--quiet', action='store_true', help='Suppress per-phrase progress')
     parser.add_argument('--no-seeds-file', action='store_true',
                         help='Do not save separate seeds file')
+    parser.add_argument('--restrict-permissions', action='store_true', default=True,
+                        help='Set 0600 on output files containing seed phrases (default)')
     
     args = parser.parse_args()
+
+    def _restrict(path):
+        """Tighten file permissions on outputs that contain seed phrases."""
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     
     # Initialize checker
     checker = WalletChecker(verbose=not args.quiet)
@@ -123,20 +134,23 @@ def main():
         if summary.addresses_with_balance > 0:
             print(f"  *** FOUND BALANCE: ${summary.total_usd_value:,.2f} ***")
             for r in summary.balances:
-                if r.balance_native > 0 and not r.error:
+                if (r.balance_native or 0) > 0 and not r.error:
                     token_info = f" ({r.token_symbol})" if r.token_symbol else ""
                     print(f"      {r.platform}{token_info} | {r.chain} | {r.address} | ${r.balance_usd:,.2f}")
     
     # Save generated seeds (append)
     if not args.no_seeds_file:
         append_seeds_csv(args.save_seeds, generated_phrases)
+        _restrict(args.save_seeds)
     
     # Save ALL balance results (append)
     append_results_csv(args.output, all_summaries)
+    _restrict(args.output)
     
     # Also save funded addresses only (append)
     funded_file = args.output.replace('.csv', '_funded.csv')
     append_funded_csv(funded_file, all_summaries, args.min_usd)
+    _restrict(funded_file)
     print(f"Appended funded addresses to {funded_file}")
     
     # Final summary

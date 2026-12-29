@@ -25,6 +25,17 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Shared chain/token config (same table the Django app uses).
+from dashboard.wallet_core import (
+    EVM_CHAINS,
+    ERC20_ABI,
+    NATIVE_PRICES,
+    PRICE_IDS,
+    TOKEN_CONTRACTS as _SHARED_TOKEN_CONTRACTS,
+)
+
+load_dotenv()
+
 # ─── Configuration ───
 INPUT_CSV = "seed_phrases.csv"
 OUTPUT_CSV = "wallet_balances.csv"
@@ -32,16 +43,17 @@ OUTPUT_CSV = "wallet_balances.csv"
 # RPC endpoints (add your own API keys for production - get free keys from Alchemy, Infura, QuickNode, etc.)
 # Using reliable public RPC endpoints (BlastAPI, drpc, Ankr, etc.)
 RPC_ENDPOINTS = {
-    "ethereum": os.getenv("ETH_RPC", "https://eth-mainnet.public.blastapi.io"),
-    "bsc": os.getenv("BSC_RPC", "https://bsc-dataseed1.binance.org"),
-    "polygon": os.getenv("POLYGON_RPC", "https://polygon.drpc.org"),
-    "arbitrum": os.getenv("ARBITRUM_RPC", "https://arb1.arbitrum.io/rpc"),
-    "optimism": os.getenv("OPTIMISM_RPC", "https://mainnet.optimism.io"),
-    "avalanche": os.getenv("AVALANCHE_RPC", "https://api.avax.network/ext/bc/C/rpc"),
-    "ronin": os.getenv("RONIN_RPC", "https://api.roninchain.com/rpc"),
-    "base": os.getenv("BASE_RPC", "https://mainnet.base.org"),
-    "gnosis": os.getenv("GNOSIS_RPC", "https://rpc.gnosischain.com"),
-    "fantom": os.getenv("FANTOM_RPC", "https://fantom.drpc.org"),
+    chain: os.getenv(cfg["env"], cfg["rpc"]) for chain, cfg in EVM_CHAINS.items()
+}
+
+# Native asset per EVM chain, used to price native balance rows.
+# (Imported from wallet_core; kept here for readability.)
+NATIVE_PRICES = NATIVE_PRICES
+
+# Token contracts per chain, rebuilt from the shared table in dict form.
+TOKEN_CONTRACTS = {
+    chain: {symbol: addr for symbol, addr in tokens}
+    for chain, tokens in _SHARED_TOKEN_CONTRACTS.items()
 }
 
 # Coin type names for display
@@ -210,75 +222,40 @@ def get_web3(chain: str) -> Optional[Web3]:
         return None
 
 
-def get_balance(w3: Web3, address: str) -> Tuple[int, float]:
-    """Get ETH balance in wei and ether."""
+def get_balance(w3: Web3, address: str) -> Optional[float]:
+    """Get native balance in the chain's native unit.
+
+    Returns None when the balance could not be fetched (network/RPC failure),
+    so a failed check is never mistaken for a zero balance.
+    """
     try:
         balance_wei = w3.eth.get_balance(Web3.to_checksum_address(address))
-        balance_eth = w3.from_wei(balance_wei, "ether")
-        return balance_wei, float(balance_eth)
+        balance_native = w3.from_wei(balance_wei, "ether")
+        return float(balance_native)
     except Exception:
-        return 0, 0.0
+        return None
 
 
 def get_token_balances(w3: Web3, address: str, chain: str) -> Dict[str, float]:
     """Get ERC-20 token balances (common tokens only)."""
-    # Common token contracts per chain
-    tokens = {
-        "ethereum": {
-            "USDT": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
-            "USDC": "0xA0b86a33E6441b8C4C8C8C8C8C8C8C8C8C8C8C8C8",
-            "WETH": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-        },
-        "bsc": {
-            "USDT": "0x55d398326f99059fF775485246999027B3197955",
-            "USDC": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
-            "BUSD": "0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56",
-        },
-        "polygon": {
-            "USDT": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
-            "USDC": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
-        },
-        "arbitrum": {
-            "USDT": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
-            "USDC": "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8",
-        },
-        "optimism": {
-            "USDT": "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58",
-            "USDC": "0x7F5c764cBc14f9669B88837ca1490cCa17c31607",
-        },
-        "avalanche": {
-            "USDT": "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7",
-            "USDC": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
-        },
-        "ronin": {
-            "USDC": "0x0b7007c13325C48911F73A21e4214B6f8cD0599d",
-        },
-        "base": {
-            "USDC": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-        },
-    }
-
-    erc20_abi = [
-        {"constant": True, "inputs": [{"name": "_owner", "type": "address"}], "name": "balanceOf", "outputs": [{"name": "balance", "type": "uint256"}], "type": "function"},
-        {"constant": True, "inputs": [], "name": "decimals", "outputs": [{"name": "", "type": "uint8"}], "type": "function"},
-        {"constant": True, "inputs": [], "name": "symbol", "outputs": [{"name": "", "type": "string"}], "type": "function"},
-    ]
-
     balances = {}
-    chain_tokens = tokens.get(chain, {})
+    chain_tokens = TOKEN_CONTRACTS.get(chain, {})
     for symbol, contract_addr in chain_tokens.items():
         try:
-            contract = w3.eth.contract(address=Web3.to_checksum_address(contract_addr), abi=erc20_abi)
+            contract = w3.eth.contract(address=Web3.to_checksum_address(contract_addr), abi=ERC20_ABI)
             bal = contract.functions.balanceOf(Web3.to_checksum_address(address)).call()
             decimals = contract.functions.decimals().call()
             balances[symbol] = bal / (10 ** decimals)
         except Exception:
-            balances[symbol] = 0.0
+            balances[symbol] = None
     return balances
 
 
-def get_btc_balance(address: str) -> Tuple[float, float]:
-    """Get BTC balance using blockstream API."""
+def get_btc_balance(address: str) -> Optional[float]:
+    """Get BTC balance using blockstream API.
+
+    Returns None when the balance could not be fetched.
+    """
     try:
         resp = requests.get(f"https://blockstream.info/api/address/{address}", timeout=5)
         if resp.status_code == 200:
@@ -286,35 +263,44 @@ def get_btc_balance(address: str) -> Tuple[float, float]:
             funded = data.get("chain_stats", {}).get("funded_txo_sum", 0)
             spent = data.get("chain_stats", {}).get("spent_txo_sum", 0)
             balance_sats = funded - spent
-            return balance_sats / 1e8, balance_sats
+            return balance_sats / 1e8
     except Exception:
         pass
-    return 0.0, 0
+    return None
 
 
-def get_eth_price_usd() -> float:
-    """Get ETH price in USD."""
+def get_prices() -> Dict[str, float]:
+    """Fetch current USD prices for every asset we may hold."""
+    prices = {}
     try:
-        resp = requests.get("https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd", timeout=3)
+        ids = sorted(set(PRICE_IDS.values()))
+        resp = requests.get(
+            "https://api.coingecko.com/api/v3/simple/price",
+            params={"ids": ",".join(ids), "vs_currencies": "usd"},
+            timeout=15,
+        )
         if resp.status_code == 200:
-            return resp.json().get("ethereum", {}).get("usd", 0.0)
+            data = resp.json()
+            reverse = {v: k for k, v in PRICE_IDS.items()}
+            for coin_id, symbol in reverse.items():
+                try:
+                    price = float(data[coin_id]["usd"])
+                except Exception:
+                    continue
+                if price > 0:
+                    prices[symbol] = price
     except Exception:
         pass
-    return 0.0
+    return prices
 
 
-def get_btc_price_usd() -> float:
-    """Get BTC price in USD."""
-    try:
-        resp = requests.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd", timeout=3)
-        if resp.status_code == 200:
-            return resp.json().get("bitcoin", {}).get("usd", 0.0)
-    except Exception:
-        pass
-    return 0.0
+def _token_usd(symbol: str, amount: float, prices: Dict[str, float]) -> Optional[float]:
+    """USD value of a token balance, or None when no price is available."""
+    price = prices.get(symbol)
+    return amount * price if price else None
 
 
-def process_seed_phrase(seed_phrase: str, eth_price: float, btc_price: float) -> List[WalletResult]:
+def process_seed_phrase(seed_phrase: str, prices: Dict[str, float]) -> List[WalletResult]:
     """Process a single seed phrase across all platforms and chains."""
     results = []
 
@@ -354,8 +340,15 @@ def process_seed_phrase(seed_phrase: str, eth_price: float, btc_price: float) ->
                 ))
                 continue
 
-            balance_wei, balance_eth = get_balance(w3, address)
-            balance_usd = balance_eth * eth_price if eth_price > 0 else None
+            balance_native = get_balance(w3, address)
+            if balance_native is None:
+                balance_usd = None
+                error = f"Balance check failed for {chain}"
+            else:
+                native_symbol = NATIVE_PRICES.get(chain, "ETH")
+                native_price = prices.get(native_symbol)
+                balance_usd = balance_native * native_price if native_price else None
+                error = None
 
             # Also get token balances for major chains
             token_balances = get_token_balances(w3, address, chain) if chain in ["ethereum", "bsc", "polygon", "arbitrum", "optimism", "avalanche", "ronin", "base"] else {}
@@ -366,15 +359,27 @@ def process_seed_phrase(seed_phrase: str, eth_price: float, btc_price: float) ->
                 derivation_path=path,
                 address=address,
                 chain=chain,
-                balance_wei=balance_wei,
-                balance_eth=balance_eth,
+                balance_wei=0,
+                balance_eth=balance_native or 0.0,
                 balance_usd=balance_usd,
-                error=None
+                error=error
             ))
 
             # Add token balances as separate rows
             for token, token_bal in token_balances.items():
-                if token_bal > 0:
+                if token_bal is None:
+                    results.append(WalletResult(
+                        seed_phrase=seed_phrase[:10] + "...",
+                        platform=f"{platform_name} ({token})",
+                        derivation_path=path,
+                        address=address,
+                        chain=chain,
+                        balance_wei=0,
+                        balance_eth=0.0,
+                        balance_usd=None,
+                        error=f"{token} balance check failed on {chain}"
+                    ))
+                elif token_bal > 0:
                     results.append(WalletResult(
                         seed_phrase=seed_phrase[:10] + "...",
                         platform=f"{platform_name} ({token})",
@@ -383,15 +388,19 @@ def process_seed_phrase(seed_phrase: str, eth_price: float, btc_price: float) ->
                         chain=chain,
                         balance_wei=0,
                         balance_eth=token_bal,
-                        balance_usd=token_bal * eth_price if token in ["USDT", "USDC"] and eth_price > 0 else None,
+                        balance_usd=_token_usd(token, token_bal, prices),
                         error=None
                     ))
 
     # Check Bitcoin platforms
     for platform_name, config in BITCOIN_PLATFORMS.items():
         address, path = derive_address(config, seed)
-        balance_btc, balance_sats = get_btc_balance(address)
-        balance_usd = balance_btc * btc_price if btc_price > 0 else None
+        balance_btc = get_btc_balance(address)
+        if balance_btc is None:
+            balance_usd = None
+        else:
+            btc_price = prices.get("BTC")
+            balance_usd = balance_btc * btc_price if btc_price else None
 
         results.append(WalletResult(
             seed_phrase=seed_phrase[:10] + "...",
@@ -399,10 +408,10 @@ def process_seed_phrase(seed_phrase: str, eth_price: float, btc_price: float) ->
             derivation_path=path,
             address=address,
             chain="bitcoin",
-            balance_wei=balance_sats,
-            balance_eth=balance_btc,
+            balance_wei=0,
+            balance_eth=balance_btc or 0.0,
             balance_usd=balance_usd,
-            error=None
+            error=None if balance_btc is not None else "Balance check failed for bitcoin"
         ))
 
     return results
@@ -478,20 +487,22 @@ def main():
 
     # Fetch prices
     print("\nFetching current prices...")
-    eth_price = get_eth_price_usd()
-    btc_price = get_btc_price_usd()
-    print(f"  ETH: ${eth_price:,.2f}")
-    print(f"  BTC: ${btc_price:,.2f}")
+    prices = get_prices()
+    if not prices:
+        print("  WARNING: price feed unavailable; USD values will be blank.")
+    for symbol in ("ETH", "BTC", "BNB", "SOL", "TRX"):
+        if symbol in prices:
+            print(f"  {symbol}: ${prices[symbol]:,.2f}")
 
     # Process each seed phrase
     all_results = []
     for i, phrase in enumerate(seed_phrases, 1):
         print(f"\n[{i}/{len(seed_phrases)}] Processing seed phrase...")
-        results = process_seed_phrase(phrase, eth_price, btc_price)
+        results = process_seed_phrase(phrase, prices)
         all_results.extend(results)
 
         # Show summary for this phrase
-        non_zero = [r for r in results if r.balance_eth > 0 and not r.error]
+        non_zero = [r for r in results if (r.balance_eth or 0) > 0 and not r.error]
         if non_zero:
             print(f"  Found {len(non_zero)} address(es) with balance:")
             for r in non_zero:
@@ -506,7 +517,7 @@ def main():
     print(f"Done! {len(all_results)} rows written.")
 
     # Summary
-    with_balance = [r for r in all_results if r.balance_eth > 0 and not r.error]
+    with_balance = [r for r in all_results if (r.balance_eth or 0) > 0 and not r.error]
     total_usd = sum(r.balance_usd or 0 for r in with_balance)
     print(f"\nSummary:")
     print(f"  Total addresses checked: {len(all_results)}")

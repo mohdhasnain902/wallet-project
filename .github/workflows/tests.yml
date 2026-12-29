@@ -1,0 +1,44 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  django-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install django cryptography
+      - name: Run tests
+        env:
+          DJANGO_SECRET_KEY: *** secret key for CI only ***
+          SEED_ENCRYPTION_KEY: *** generated in the test step ***
+        run: |
+          export SEED_ENCRYPTION_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+          python manage.py test dashboard
+
+  script-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile standalone scripts
+        run: |
+          python -m py_compile \
+            wallet_checker.py \
+            wallet_checker_class.py \
+            wallet_balance_tracker.py \
+            generate_seed_phrases.py \
+            generate_and_check.py \
+            continuous_checker.py

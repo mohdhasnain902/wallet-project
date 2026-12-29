@@ -109,6 +109,78 @@
 </div>
 
 <div class="card">
+  <h2>Funded wallets</h2>
+  <p class="muted tiny" style="margin:0 0 12px">
+    Grouped by value: wallets worth moving ({{ worth_moving_threshold|floatformat:0 }}+ USD) vs dust. Chain breakdown per group.
+  </p>
+  {% for group in funded_groups %}
+    <div style="margin-top:14px">
+      <div class="status-row">
+        <div>
+          <h3 style="margin:0">{{ group.label }} <span class="muted tiny">({{ group.wallet_count }})</span></h3>
+          <div class="muted tiny">{{ group.description }}</div>
+        </div>
+        <div class="num" style="font-size:18px">{{ group.group_total|floatformat:2 }} USD</div>
+      </div>
+      {% if group.chains %}
+        <div class="pill-row" style="margin-top:8px">
+          {% for c in group.chains %}
+            <span class="pill">{{ c.chain }}: {{ c.total_usd_display }}</span>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {% if group.wallets %}
+        <div class="table-wrap" style="margin-top:10px">
+          <table>
+            <thead>
+              <tr>
+                <th>Wallet</th>
+                <th class="num">Total USD</th>
+                <th>Holdings</th>
+                <th>Last checked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in group.wallets %}
+                <tr>
+                  <td>
+                    <div class="label">{{ row.wallet.label }}</div>
+                    {% if not row.wallet.is_watch_only %}
+                      <div class="pill-row" style="margin-top:4px">
+                        <span class="hash">{{ row.seed_hash_short }}</span>
+                        <a href="{% url 'dashboard:reveal' row.wallet.id %}">Reveal seed</a>
+                      </div>
+                    {% else %}
+                      <span class="pill">Watch-only</span>
+                    {% endif %}
+                  </td>
+                  <td class="num">{{ row.total_usd_display }}</td>
+                  <td>
+                    <div class="holdings">
+                      {% for h in row.holdings %}
+                        <div class="holding">
+                          <span class="chain">{{ h.chain }}</span>
+                          <span class="asset">{{ h.asset_display }}</span>
+                          <span class="amt">{{ h.display_amount }}</span>
+                          <span class="usd">{{ h.usd_display }}</span>
+                        </div>
+                      {% endfor %}
+                    </div>
+                  </td>
+                  <td class="tiny muted">{{ row.last_checked_display }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="muted tiny" style="margin-top:8px">No wallets in this group yet.</p>
+      {% endif %}
+    </div>
+  {% endfor %}
+</div>
+
+<div class="card">
   <div class="status-row">
     <div>
       <h1>Continuous checking</h1>

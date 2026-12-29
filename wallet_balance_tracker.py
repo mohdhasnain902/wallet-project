@@ -48,123 +48,19 @@ import requests
 from web3 import Web3
 from web3.middleware import ExtraDataToPOAMiddleware
 
+# Shared chain/token config (same table the Django app uses).
+from dashboard.wallet_core import (
+    EVM_CHAINS,
+    ERC20_ABI,
+    NATIVE_PRICES,
+    PRICE_IDS,
+    SOL_MINTS,
+    SOL_TOKEN_PROGRAM,
+    TOKEN_CONTRACTS,
+)
 
-EVM_CHAINS = {
-    "ethereum": {
-        "env": "ETH_RPC",
-        "rpc": "https://eth-mainnet.public.blastapi.io",
-        "poa": False,
-    },
-    "bsc": {
-        "env": "BSC_RPC",
-        "rpc": "https://bsc-dataseed1.binance.org",
-        "poa": True,
-    },
-    "polygon": {
-        "env": "POLYGON_RPC",
-        "rpc": "https://polygon.drpc.org",
-        "poa": True,
-    },
-    "arbitrum": {
-        "env": "ARBITRUM_RPC",
-        "rpc": "https://arb1.arbitrum.io/rpc",
-        "poa": False,
-    },
-    "optimism": {
-        "env": "OPTIMISM_RPC",
-        "rpc": "https://mainnet.optimism.io",
-        "poa": False,
-    },
-    "base": {
-        "env": "BASE_RPC",
-        "rpc": "https://mainnet.base.org",
-        "poa": False,
-    },
-    "avalanche": {
-        "env": "AVALANCHERPC",
-        "rpc": "https://api.avax.network/ext/bc/C/rpc",
-        "poa": False,
-    },
-    "gnosis": {
-        "env": "GNOSIS_RPC",
-        "rpc": "https://rpc.gnosischain.com",
-        "poa": True,
-    },
-    "ronin": {
-        "env": "RONIN_RPC",
-        "rpc": "https://api.roninchain.com/rpc",
-        "poa": False,
-    },
-    "fantom": {
-        "env": "FANTOM_RPC",
-        "rpc": "https://fantom.drpc.org",
-        "poa": False,
-    },
-}
 
-TOKEN_CONTRACTS = {
-    "ethereum": [
-        ("USDT", "0xdAC17F958D2ee523a2206206994597C13D831ec7"),
-        ("USDC", "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"),
-    ],
-    "bsc": [
-        ("USDT", "0x55d398326f99059fF775485246999027B3197955"),
-        ("USDC", "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"),
-    ],
-    "polygon": [
-        ("USDT", "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"),
-        ("USDC", "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"),
-    ],
-    "arbitrum": [
-        ("USDT", "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"),
-        ("USDC", "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8"),
-    ],
-    "optimism": [
-        ("USDT", "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58"),
-        ("USDC", "0x7F5c764cBc14f9669B88837ca1490cCa17c31607"),
-    ],
-    "base": [
-        ("USDC", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
-        ("USDT", "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"),
-    ],
-    "avalanche": [
-        ("USDT", "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7"),
-        ("USDC", "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E"),
-    ],
-}
-
-ERC20_ABI = [
-    {
-        "constant": True,
-        "inputs": [{"name": "_owner", "type": "address"}],
-        "name": "balanceOf",
-        "outputs": [{"name": "balance", "type": "uint256"}],
-        "type": "function",
-    },
-    {
-        "constant": True,
-        "inputs": [],
-        "name": "decimals",
-        "outputs": [{"name": "", "type": "uint8"}],
-        "type": "function",
-    },
-]
-
-PRICE_IDS = {
-    "ETH": "ethereum",
-    "BTC": "bitcoin",
-    "TRX": "tron",
-    "SOL": "solana",
-    "USDT": "tether",
-    "USDC": "usd-coin",
-}
-
-SOL_MINTS = {
-    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "USDC",
-    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "USDT",
-}
-
-SOL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+# Chain, token, ABI, and price config come from dashboard.wallet_core.
 
 PRICE_CACHE: Dict[str, float] = {}
 PRICE_CACHE_TS = 0.0
@@ -193,7 +89,7 @@ def fetch_prices(force: bool = False) -> Dict[str, float]:
     now = time.time()
     if PRICE_CACHE and not force and now - PRICE_CACHE_TS < PRICE_TTL:
         return PRICE_CACHE
-    ids = ["ethereum", "bitcoin", "tron", "solana", "tether", "usd-coin"]
+    ids = sorted(set(PRICE_IDS.values()))
     prices: Dict[str, float] = {}
     for attempt in range(2):
         try:
@@ -229,7 +125,9 @@ def _row(address: str, chain: str, asset: str, amount: Optional[Decimal],
         return Row(address, chain, asset, None, None, status)
     if amount == 0:
         return Row(address, chain, asset, Decimal("0"), Decimal("0.00"), "ok")
-    price = PRICE_CACHE.get(PRICE_IDS.get(asset, ""))
+    # Native EVM rows are priced under the chain's native symbol.
+    price_asset = NATIVE_PRICES.get(chain, asset) if asset == "native" else asset
+    price = PRICE_CACHE.get(price_asset)
     if price is None:
         if status == "ok":
             status = "price_missing"
@@ -420,7 +318,10 @@ def detect_chain(address: str) -> str:
         return "bitcoin"
     if value.startswith("T") and len(value) == 34:
         return "tron"
-    return "solana"
+    # Solana base58 addresses are 32-44 chars; anything else is unrecognized.
+    if 32 <= len(value) <= 44:
+        return "solana"
+    return "unknown"
 
 
 def read_addresses(path: str) -> List[Tuple[str, str, str]]:
@@ -554,6 +455,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             row.address = address
             all_rows.append(row)
 
+    # Unknown-chain rows were emitted above; surface them in the summary.
+    unknown = sum(1 for row in all_rows if row.chain == "unknown")
+
     fieldnames = ["address", "chain", "asset", "amount", "usd", "status"]
     with open(args.out, "w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -580,6 +484,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(f"Rows: {len(all_rows)}")
     print(f"Errors: {errors}")
     print(f"Missing prices: {missing_prices}")
+    if unknown:
+        print(f"Unknown-chain addresses: {unknown}")
     print(f"Total USD: ${total:,.2f}")
     print(f"Wrote: {args.out}")
     if args.json:
